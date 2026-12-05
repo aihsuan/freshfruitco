@@ -139,7 +139,7 @@ watch(
           <span v-else class="serif">Fresh<em>Fruit</em></span>
         </h1>
         <button type="button" class="cart-btn" :aria-label="`購物車，${cart.count} 件`" @click="router.push('/cart')">
-          <AppIcon name="bag" :size="24" />
+          <AppIcon name="bag" :size="26" />
           <Transition name="pop">
             <span v-if="cart.count" :key="cart.count" class="badge num">{{ cart.count }}</span>
           </Transition>
@@ -273,6 +273,7 @@ watch(
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 12px;
   padding: 18px 0 12px;
 }
 .brand {
@@ -295,30 +296,37 @@ watch(
 }
 .cart-btn {
   position: relative;
+  flex: none;
   display: grid;
   place-items: center;
-  width: 44px;
-  height: 44px;
-  margin-right: -6px;
+  width: 52px;
+  height: 52px;
   border-radius: 50%;
+  border: 1px solid var(--line);
+  background: var(--surface);
   color: var(--ink);
+  box-shadow: var(--shadow-card);
+  transition:
+    transform 140ms var(--ease-out),
+    background-color 160ms;
 }
 .cart-btn:active {
+  transform: scale(0.94);
   background: var(--sand-1);
 }
 .badge {
   position: absolute;
-  top: 2px;
-  right: 0;
-  min-width: 20px;
-  height: 20px;
-  padding: 0 5px;
+  top: -3px;
+  right: -3px;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
   border-radius: var(--radius-pill);
   background: var(--primary);
   color: #fff;
-  font-size: 0.72rem;
+  font-size: 0.75rem;
   font-weight: 700;
-  line-height: 20px;
+  line-height: 22px;
   text-align: center;
   box-shadow: 0 0 0 2px var(--bg);
 }
