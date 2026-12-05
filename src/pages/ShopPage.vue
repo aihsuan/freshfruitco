@@ -288,8 +288,8 @@ watch(
 }
 .logo {
   width: auto;
-  height: 36px;
-  max-width: 220px;
+  height: 52px;
+  max-width: 260px;
   object-fit: contain;
   object-position: left center;
 }
