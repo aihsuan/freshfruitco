@@ -139,7 +139,7 @@ watch(
           <span v-else class="serif">Fresh<em>Fruit</em></span>
         </h1>
         <button type="button" class="cart-btn" :aria-label="`購物車，${cart.count} 件`" @click="router.push('/cart')">
-          <AppIcon name="bag" :size="26" />
+          <AppIcon name="bag" :size="28" />
           <Transition name="pop">
             <span v-if="cart.count" :key="cart.count" class="badge num">{{ cart.count }}</span>
           </Transition>
@@ -289,8 +289,8 @@ watch(
 }
 .logo {
   width: auto;
-  height: 52px;
-  max-width: 260px;
+  height: 46px;
+  max-width: 240px;
   object-fit: contain;
   object-position: left center;
 }
@@ -299,13 +299,11 @@ watch(
   flex: none;
   display: grid;
   place-items: center;
-  width: 52px;
-  height: 52px;
+  width: 48px;
+  height: 48px;
+  margin-right: -8px;
   border-radius: 50%;
-  border: 1px solid var(--line);
-  background: var(--surface);
   color: var(--ink);
-  box-shadow: var(--shadow-card);
   transition:
     transform 140ms var(--ease-out),
     background-color 160ms;
@@ -316,8 +314,8 @@ watch(
 }
 .badge {
   position: absolute;
-  top: -3px;
-  right: -3px;
+  top: 2px;
+  right: 1px;
   min-width: 22px;
   height: 22px;
   padding: 0 6px;
