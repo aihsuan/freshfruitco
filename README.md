@@ -4,7 +4,7 @@ This is project "Fresh Fruit Community" is designed for users to group-buy our f
 
 - 前端：Vue 3 + Vite、Vue Router、Pinia
 - 資料庫 / 登入 / 圖片：Supabase
-- 部署：Netlify（設定在 `netlify.toml`）
+- 部署：Cloudflare Pages（`netlify.toml` 為先前 Netlify 的設定，可保留）
 
 ## 頁面
 
@@ -26,9 +26,12 @@ npm run dev
 
 `supabase/migrations/` 內的 SQL 依檔名順序在 Supabase SQL Editor 執行。
 
-## 部署（Netlify）
+## 部署（Cloudflare Pages）
 
-環境變數需設定 `VITE_SUPABASE_URL`、`VITE_SUPABASE_ANON_KEY`。
+- Build command：`npm run build`；Build output directory：`dist`
+- Node 版本由 `.node-version` 指定（22）
+- 環境變數：`VITE_SUPABASE_URL`、`VITE_SUPABASE_ANON_KEY`（改完要重新部署才會生效）
+- `/cart`、`/admin` 等子頁：專案沒有 `404.html`，Cloudflare Pages 會自動把所有網址交給 `index.html`（SPA 模式）
 
 ## 功能開關
 
