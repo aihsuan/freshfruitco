@@ -1,0 +1,1 @@
+This is project "Fresh Fruit Community" is designed for users to group-buy our fresh fruit.
