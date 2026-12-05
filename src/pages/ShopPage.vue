@@ -169,7 +169,16 @@ watch(
 
       <BannerCarousel v-if="banners.length && !keyword" :banners="banners" class="banner" />
 
-      <nav v-if="categories.length > 2" class="chips" aria-label="商品分類">
+      <header v-if="!keyword" class="section-head">
+        <h2 class="serif">
+          <span class="rule" aria-hidden="true" />
+          <span class="zh">本期精選</span>
+          <span class="rule" aria-hidden="true" />
+        </h2>
+        <p class="en serif" lang="en">Seasonal Selection</p>
+      </header>
+
+      <nav class="chips" aria-label="商品分類">
         <button
           v-for="c in categories"
           :key="c.id"
@@ -371,6 +380,39 @@ watch(
 
 .banner {
   margin-bottom: 6px;
+}
+.section-head {
+  margin: 26px 0 2px;
+  text-align: center;
+}
+.section-head h2 {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  margin: 0;
+  font-size: 1.6rem;
+  font-weight: 700;
+  letter-spacing: 0.28em;
+  color: var(--ink);
+}
+/* 中文字距補回右側，讓兩條線對稱 */
+.section-head .zh {
+  margin-right: -0.28em;
+}
+.section-head .rule {
+  flex: 1;
+  max-width: 64px;
+  height: 1px;
+  background: var(--sand-3);
+}
+.section-head .en {
+  margin: 6px 0 0;
+  font-size: 0.72rem;
+  font-weight: 500;
+  letter-spacing: 0.32em;
+  text-transform: uppercase;
+  color: var(--muted);
 }
 .closed {
   display: flex;
