@@ -5,6 +5,7 @@ import { useCartStore } from '../stores/cart'
 import { useCommunity } from '../composables/useCommunity'
 import { useSiteStore } from '../stores/site'
 import { normalizePayments, PAYMENT_DEFAULTS } from '../utils/payments'
+import { FEATURES } from '../config/features'
 import { submitOrder } from '../services/api'
 import { money } from '../utils/format'
 import PageHeader from '../components/PageHeader.vue'
@@ -45,7 +46,12 @@ const payments = computed(() => {
 watch(payments, (list) => {
   if (form.payment && !list.some((p) => p.value === form.payment)) form.payment = ''
 }, { immediate: true })
-const fields = { name: '請輸入訂購人姓名', unit: '請輸入戶別', date: '請選擇出貨日期', payment: '請選擇付款方式' }
+const fields = {
+  ...(FEATURES.collectName ? { name: '請輸入訂購人姓名' } : {}),
+  unit: '請輸入戶別',
+  date: '請選擇出貨日期',
+  payment: '請選擇付款方式',
+}
 
 function validate(key) {
   const v = String(form[key]).trim()
@@ -79,7 +85,7 @@ async function submit() {
   try {
     const order = {
       community: community.value,
-      customer_name: form.name.trim(),
+      customer_name: FEATURES.collectName ? form.name.trim() : '',
       unit: form.unit.trim(),
       delivery_date: form.date,
       payment_method: form.payment,
@@ -93,7 +99,7 @@ async function submit() {
       total: cart.total,
     }
     const res = await submitOrder(order)
-    localStorage.setItem(PROFILE_KEY, JSON.stringify({ name: order.customer_name, unit: order.unit, payment: order.payment_method }))
+    localStorage.setItem(PROFILE_KEY, JSON.stringify({ name: FEATURES.collectName ? order.customer_name : '', unit: order.unit, payment: order.payment_method }))
     const dateLabel = dates.value.find((d) => d.value === order.delivery_date)?.label
     sessionStorage.setItem('ffc-last-order', JSON.stringify({
         ...order,
@@ -126,7 +132,7 @@ async function submit() {
         <p class="error" aria-hidden="true" />
       </div>
 
-      <div class="field">
+      <div v-if="FEATURES.collectName" class="field">
         <label for="f-name" class="label">訂購人</label>
         <input
           id="f-name"

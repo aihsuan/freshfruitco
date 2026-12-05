@@ -30,7 +30,7 @@ async function advance() {
   busy.value = true
   try {
     await store.setStatus(props.order, n.to)
-    toast(`${props.order.customer_name} 的訂單：${STATUS[n.to].label}`)
+    toast(`${props.order.customer_name || props.order.unit} 的訂單：${STATUS[n.to].label}`)
   } catch {
     toast('更新失敗，請再試一次')
   } finally {
@@ -43,9 +43,10 @@ async function advance() {
   <li class="order" :class="{ open }">
     <button type="button" class="summary" :aria-expanded="open" @click="open = !open">
       <span class="who">
-        <strong>{{ order.customer_name }}</strong>
-        <small v-if="meta === 'time'" class="num">{{ time(order.created_at) }} · {{ order.unit }}</small>
-        <small v-else>{{ order.unit }} · {{ summary(order) }}</small>
+        <!-- 沒有留姓名時，以戶別當主要辨識 -->
+        <strong>{{ order.customer_name || order.unit }}</strong>
+        <small v-if="meta === 'time'" class="num">{{ time(order.created_at) }}{{ order.customer_name ? ` · ${order.unit}` : '' }}</small>
+        <small v-else>{{ order.customer_name ? `${order.unit} · ` : '' }}{{ summary(order) }}</small>
       </span>
       <span class="amount num">{{ money(order.total) }}</span>
       <span class="chip" :class="STATUS[order.status].tone">{{ STATUS[order.status].label }}</span>

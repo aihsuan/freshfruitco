@@ -74,7 +74,7 @@ async function copyList() {
     ...demand.value.map((r) => `・${r.name} × ${r.qty}`),
     '',
     '【客戶明細】',
-    ...dayOrders.value.map((o) => `${o.unit} ${o.customer_name}：${o.items.map((i) => `${i.name}×${i.qty}`).join('、')}`),
+    ...dayOrders.value.map((o) => `${o.unit}${o.customer_name ? ' ' + o.customer_name : ''}：${o.items.map((i) => `${i.name}×${i.qty}`).join('、')}`),
   ]
   try {
     await navigator.clipboard.writeText(lines.join('\n'))

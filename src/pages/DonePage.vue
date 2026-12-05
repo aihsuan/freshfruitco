@@ -19,7 +19,7 @@ const order = JSON.parse(sessionStorage.getItem('ffc-last-order') || 'null')
         <dl>
           <div><dt>訂單編號</dt><dd class="num">{{ order.id }}</dd></div>
           <div><dt>社區 / 戶別</dt><dd>{{ order.community }} {{ order.unit }}</dd></div>
-          <div><dt>訂購人</dt><dd>{{ order.customer_name }}</dd></div>
+          <div v-if="order.customer_name"><dt>訂購人</dt><dd>{{ order.customer_name }}</dd></div>
           <div><dt>出貨日期</dt><dd class="num">{{ order.date_label || order.delivery_date }}</dd></div>
           <div><dt>付款方式</dt><dd>{{ paymentLabel(order) }}</dd></div>
         </dl>
