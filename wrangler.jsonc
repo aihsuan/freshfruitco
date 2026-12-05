@@ -1,0 +1,11 @@
+// Cloudflare Workers（靜態網站）部署設定
+// name 要和 Cloudflare 後台的 Worker 名稱一致
+{
+  "name": "freshfruitco",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./dist",
+    // 找不到的網址（/cart、/admin…）一律交給 index.html，由 Vue Router 處理
+    "not_found_handling": "single-page-application"
+  }
+}

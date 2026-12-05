@@ -28,3 +28,6 @@ dist-ssr
 .env.*
 !.env.example
 .playwright-cli
+
+# Cloudflare
+.wrangler
