@@ -1,0 +1,446 @@
+<script setup>
+import { computed, onMounted, reactive, ref } from 'vue'
+import { fetchSettings, saveSettings, fetchBanners, saveBanner, deleteBanner } from '../services/api'
+import { MEDIA } from '../config/media'
+import { isoDate } from '../data/demoDb'
+import { normalizePayments, PAYMENT_DEFAULTS } from '../utils/payments'
+import { useToast } from './useToast'
+import AppIcon from '../components/AppIcon.vue'
+import BottomSheet from './components/BottomSheet.vue'
+import ImageUpload from './components/ImageUpload.vue'
+
+const { toast } = useToast()
+
+const settings = reactive({
+  logo_url: '',
+  community_name: '',
+  order_open_at: '',
+  order_close_at: '',
+  delivery_dates: [],
+  payment_methods: normalizePayments(),
+})
+const loaded = ref(false)
+const saving = ref(false)
+const dirty = ref(false)
+const errors = reactive({})
+const newDate = ref('')
+
+onMounted(async () => {
+  const [s, b] = await Promise.all([fetchSettings(), fetchBanners()])
+  if (s) Object.assign(settings, s)
+  banners.value = b
+  loaded.value = true
+})
+const touch = () => (dirty.value = true)
+
+// 目前下單狀態
+const orderState = computed(() => {
+  const now = new Date()
+  const open = settings.order_open_at && new Date(settings.order_open_at)
+  const close = settings.order_close_at && new Date(settings.order_close_at)
+  if (open && now < open) return { label: '尚未開放', tone: 'muted' }
+  if (close && now > close) return { label: '已截止', tone: 'warn' }
+  return { label: '開放下單中', tone: 'ok' }
+})
+
+const today = isoDate(new Date())
+const weekday = ['日', '一', '二', '三', '四', '五', '六']
+const fmtDate = (iso) => {
+  const d = new Date(iso + 'T00:00')
+  return `${d.getMonth() + 1}/${d.getDate()}（${weekday[d.getDay()]}）`
+}
+
+function addDate() {
+  if (!newDate.value) return
+  if (!settings.delivery_dates.includes(newDate.value)) {
+    settings.delivery_dates = [...settings.delivery_dates, newDate.value].sort()
+    touch()
+  }
+  newDate.value = ''
+}
+function removeDate(d) {
+  settings.delivery_dates = settings.delivery_dates.filter((x) => x !== d)
+  touch()
+}
+
+function validate() {
+  Object.keys(errors).forEach((k) => delete errors[k])
+  if (!settings.community_name.trim()) errors.community = '請輸入社區名稱'
+  if (!settings.order_open_at || !settings.order_close_at) errors.window = '請設定開放與截止時間'
+  else if (settings.order_close_at <= settings.order_open_at) errors.window = '截止時間要晚於開放時間'
+  if (!settings.delivery_dates.some((d) => d >= today)) errors.dates = '至少要有一個今天以後的出貨日期'
+  const pm = settings.payment_methods
+  if (!PAYMENT_DEFAULTS.some((d) => pm[d.id].enabled)) errors.payment = '至少開啟一種付款方式'
+  for (const d of PAYMENT_DEFAULTS) if (pm[d.id].enabled && !pm[d.id].label.trim()) errors['pay_' + d.id] = '請輸入付款方式名稱'
+  return Object.keys(errors).length === 0
+}
+
+async function save() {
+  if (!validate()) {
+    toast('有欄位需要修正')
+    return
+  }
+  saving.value = true
+  try {
+    const pm = {}
+    for (const d of PAYMENT_DEFAULTS) pm[d.id] = { ...settings.payment_methods[d.id], label: settings.payment_methods[d.id].label.trim() }
+    await saveSettings({ ...settings, community_name: settings.community_name.trim(), payment_methods: pm })
+    dirty.value = false
+    toast('團購設定已儲存')
+  } catch (e) {
+    toast(e.message || '儲存失敗，請再試一次')
+  } finally {
+    saving.value = false
+  }
+}
+
+/* Banner 管理（新增、刪除立即生效） */
+const banners = ref([])
+const sheetOpen = ref(false)
+const bannerForm = reactive({ image_url: '', title: '', subtitle: '', alt: '' })
+const bannerError = ref('')
+
+function openBanner() {
+  Object.assign(bannerForm, { image_url: '', title: '', subtitle: '', alt: '' })
+  bannerError.value = ''
+  sheetOpen.value = true
+}
+async function addBanner() {
+  if (!bannerForm.image_url) return (bannerError.value = '請上傳 Banner 圖片')
+  try {
+    const b = await saveBanner({ ...bannerForm, alt: bannerForm.alt || bannerForm.title })
+    banners.value.push(b)
+    sheetOpen.value = false
+    toast('Banner 已新增')
+  } catch (e) {
+    bannerError.value = e.message || '新增失敗'
+  }
+}
+async function removeBanner(b) {
+  if (!confirm('確定要刪除這張 Banner 嗎？')) return
+  await deleteBanner(b.id)
+  banners.value = banners.value.filter((x) => x.id !== b.id)
+  toast('Banner 已刪除')
+}
+</script>
+
+<template>
+  <section v-if="loaded" class="settings">
+    <h2 class="page-title serif">團購設定</h2>
+
+    <!-- 開放下單 -->
+    <div class="panel card">
+      <div class="card-head">
+        <h3>開放下單時間</h3>
+        <span class="chip" :class="orderState.tone">{{ orderState.label }}</span>
+      </div>
+      <div class="two">
+        <div class="field">
+          <label for="s-open">開始</label>
+          <input id="s-open" v-model="settings.order_open_at" type="datetime-local" class="input" @input="touch" />
+        </div>
+        <div class="field">
+          <label for="s-close">截止</label>
+          <input id="s-close" v-model="settings.order_close_at" type="datetime-local" class="input" @input="touch" />
+        </div>
+      </div>
+      <p v-if="errors.window" class="error" role="alert">{{ errors.window }}</p>
+      <p class="hint">時間外前台會顯示「目前未開放下單」，無法加入購物車。</p>
+    </div>
+
+    <!-- 社區名稱 -->
+    <div class="panel card">
+      <div class="field flush">
+        <label for="s-community"><h3>社區名稱</h3></label>
+        <input id="s-community" v-model="settings.community_name" class="input" :class="{ invalid: errors.community }" placeholder="例：幸福社區" @input="touch" />
+        <p v-if="errors.community" class="error" role="alert">{{ errors.community }}</p>
+        <p class="hint">會自動帶入前台訂購表單。</p>
+      </div>
+    </div>
+
+    <!-- 出貨日期 -->
+    <div class="panel card">
+      <h3>出貨日期</h3>
+      <ul class="dates">
+        <li v-for="d in settings.delivery_dates" :key="d" class="date-chip" :class="{ past: d < today }">
+          <span class="num">{{ fmtDate(d) }}</span>
+          <button type="button" :aria-label="`移除 ${fmtDate(d)}`" @click="removeDate(d)"><AppIcon name="x" :size="16" /></button>
+        </li>
+        <li v-if="!settings.delivery_dates.length" class="hint">尚未設定出貨日期</li>
+      </ul>
+      <div class="add-date">
+        <label for="s-date" class="sr-only">新增出貨日期</label>
+        <input id="s-date" v-model="newDate" type="date" class="input" :min="today" />
+        <button type="button" class="btn soft" :disabled="!newDate" @click="addDate"><AppIcon name="plus" :size="18" /> 加入</button>
+      </div>
+      <p v-if="errors.dates" class="error" role="alert">{{ errors.dates }}</p>
+      <p class="hint">前台只會顯示今天以後的日期讓客戶選擇。</p>
+    </div>
+
+    <!-- 付款方式 -->
+    <div class="panel card">
+      <h3>付款方式</h3>
+      <div v-for="d in PAYMENT_DEFAULTS" :key="d.id" class="pay-row">
+        <div class="pay-name">
+          <label :for="`pay-${d.id}`" class="sr-only">{{ d.label }} 顯示名稱</label>
+          <input
+            :id="`pay-${d.id}`"
+            v-model="settings.payment_methods[d.id].label"
+            class="input"
+            :class="{ invalid: errors['pay_' + d.id], off: !settings.payment_methods[d.id].enabled }"
+            :placeholder="d.label"
+            maxlength="20"
+            @input="touch"
+          />
+          <p class="hint">{{ d.id === 'cash' ? '現金 / 線下付款' : '綠界線上付款' }}</p>
+          <p v-if="errors['pay_' + d.id]" class="error" role="alert">{{ errors['pay_' + d.id] }}</p>
+        </div>
+        <button
+          type="button"
+          role="switch"
+          class="switch"
+          :aria-checked="settings.payment_methods[d.id].enabled"
+          :aria-label="`開啟 ${settings.payment_methods[d.id].label || d.label}`"
+          @click="(settings.payment_methods[d.id].enabled = !settings.payment_methods[d.id].enabled), touch()"
+        />
+      </div>
+      <p v-if="errors.payment" class="error" role="alert">{{ errors.payment }}</p>
+      <p class="hint">名稱會顯示在前台結帳頁。已成立的訂單保留下單當時的名稱。</p>
+    </div>
+
+    <!-- Logo -->
+    <div class="panel card">
+      <h3>品牌 Logo</h3>
+      <div class="logo-box">
+        <ImageUpload id="s-logo" v-model="settings.logo_url" :spec="MEDIA.logo" mode="contain" folder="brand" label="上傳 Logo" @update:model-value="touch" />
+      </div>
+      <button v-if="settings.logo_url" type="button" class="btn ghost small" @click="(settings.logo_url = ''), touch()">移除 Logo，改用文字</button>
+    </div>
+
+    <!-- Banner -->
+    <div class="panel card">
+      <div class="card-head">
+        <h3>首頁 Banner</h3>
+        <button type="button" class="btn soft" @click="openBanner"><AppIcon name="plus" :size="18" /> 新增</button>
+      </div>
+      <ul v-if="banners.length" class="banners">
+        <li v-for="b in banners" :key="b.id">
+          <img :src="b.image_url" :alt="b.alt || ''" />
+          <span class="b-text">
+            <strong>{{ b.title || '（無標題，只顯示圖片）' }}</strong>
+            <small v-if="b.subtitle">{{ b.subtitle }}</small>
+          </span>
+          <button type="button" class="icon-del" :aria-label="`刪除 ${b.title || 'Banner'}`" @click="removeBanner(b)"><AppIcon name="trash" :size="18" /></button>
+        </li>
+      </ul>
+      <p v-else class="hint">尚未上傳 Banner，前台不會顯示輪播。</p>
+      <p class="hint">Banner 新增、刪除會立即生效。</p>
+    </div>
+
+    <div class="save-bar">
+      <span class="hint">{{ dirty ? '有尚未儲存的變更' : '所有設定已儲存' }}</span>
+      <button type="button" class="btn primary" :disabled="saving || !dirty" @click="save">{{ saving ? '儲存中…' : '儲存設定' }}</button>
+    </div>
+
+    <BottomSheet :open="sheetOpen" title="新增 Banner" @close="sheetOpen = false">
+      <div class="field">
+        <span class="label">Banner 圖片</span>
+        <ImageUpload id="b-img" v-model="bannerForm.image_url" :spec="MEDIA.banner" folder="banners" label="上傳 Banner" />
+        <p v-if="bannerError" class="error" role="alert">{{ bannerError }}</p>
+      </div>
+      <div class="field">
+        <label for="b-title">標題（選填）</label>
+        <input id="b-title" v-model="bannerForm.title" class="input" placeholder="圖片本身已有文字就留空" />
+      </div>
+      <div class="field">
+        <label for="b-sub">副標（選填）</label>
+        <input id="b-sub" v-model="bannerForm.subtitle" class="input" />
+      </div>
+      <div class="field">
+        <label for="b-alt">圖片描述（給視障者的替代文字）</label>
+        <input id="b-alt" v-model="bannerForm.alt" class="input" placeholder="例：冬季草莓季，產地直送" />
+      </div>
+      <template #footer>
+        <button type="button" class="btn primary grow" @click="addBanner"><AppIcon name="upload" :size="18" /> 上傳 Banner</button>
+      </template>
+    </BottomSheet>
+  </section>
+</template>
+
+<style scoped>
+.page-title {
+  margin: 12px 0 14px;
+  font-size: 1.7rem;
+  letter-spacing: 0.04em;
+}
+.settings {
+  display: grid;
+  gap: 12px;
+}
+@media (min-width: 900px) {
+  .settings {
+    grid-template-columns: 1fr 1fr;
+    align-items: start;
+  }
+  .page-title,
+  .save-bar {
+    grid-column: 1 / -1;
+  }
+}
+.card {
+  padding: 16px;
+}
+.card h3 {
+  margin: 0 0 12px;
+  font-size: 1.05rem;
+}
+.card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.card-head h3 {
+  margin: 0;
+}
+.field.flush {
+  margin: 0;
+}
+.field.flush h3 {
+  margin: 0 0 4px;
+}
+.two {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0 12px;
+}
+@media (min-width: 480px) {
+  .two {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+.dates {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 12px;
+  padding: 0;
+}
+.date-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding-left: 12px;
+  border-radius: var(--radius-pill);
+  background: var(--sand-2);
+  font-size: 0.92rem;
+  font-weight: 500;
+}
+.date-chip.past {
+  opacity: 0.5;
+  text-decoration: line-through;
+}
+.date-chip button {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  color: var(--ink-soft);
+}
+.add-date {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.pay-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 10px 0;
+}
+.pay-row + .pay-row {
+  border-top: 1px solid var(--line);
+}
+.pay-name {
+  flex: 1;
+  display: grid;
+  gap: 4px;
+}
+.pay-row .switch {
+  margin-top: 10px;
+}
+.pay-name .input.off {
+  color: var(--muted);
+  background: var(--sand-1);
+}
+.logo-box :deep(.drop) {
+  max-width: 320px;
+}
+.small {
+  min-height: 36px;
+  margin-top: 8px;
+  font-size: 0.85rem;
+}
+.banners {
+  list-style: none;
+  display: grid;
+  gap: 10px;
+  margin: 0 0 10px;
+  padding: 0;
+}
+.banners li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.banners img {
+  flex: none;
+  width: 112px;
+  aspect-ratio: 2 / 1;
+  border-radius: 10px;
+  object-fit: cover;
+}
+.b-text {
+  flex: 1;
+  display: grid;
+  min-width: 0;
+}
+.b-text small {
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+.icon-del {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  color: var(--danger);
+}
+.save-bar {
+  position: sticky;
+  bottom: calc(76px + var(--safe-bottom));
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 10px 10px 16px;
+  border-radius: var(--radius-pill);
+  background: rgba(252, 249, 243, 0.95);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-card);
+  backdrop-filter: blur(10px);
+}
+@media (min-width: 900px) {
+  .save-bar {
+    bottom: 16px;
+  }
+}
+.grow {
+  flex: 1;
+}
+</style>

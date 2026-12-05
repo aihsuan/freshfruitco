@@ -1,0 +1,306 @@
+<script setup>
+import { computed, ref, watch } from 'vue'
+import { useAdminStore, productTotals, sumQty, sumTotal } from '../stores/admin'
+import { isoDate } from '../data/demoDb'
+import { useToast } from './useToast'
+import AppIcon from '../components/AppIcon.vue'
+import OrderRow from './components/OrderRow.vue'
+
+const store = useAdminStore()
+const { toast } = useToast()
+
+const now = new Date()
+const view = ref(new Date(now.getFullYear(), now.getMonth(), 1))
+const selected = ref('')
+
+// 依出貨日期分組
+const byDate = computed(() => {
+  const map = {}
+  for (const o of store.orders) (map[o.delivery_date] ||= []).push(o)
+  return map
+})
+
+// 預設選最近一個（今天以後）有出貨的日期
+watch(
+  byDate,
+  (m) => {
+    if (selected.value) return
+    const next = Object.keys(m)
+      .filter((d) => d >= store.today)
+      .sort()[0]
+    selected.value = next || store.today
+    if (next) {
+      const d = new Date(next)
+      view.value = new Date(d.getFullYear(), d.getMonth(), 1)
+    }
+  },
+  { immediate: true },
+)
+
+const weekdays = ['日', '一', '二', '三', '四', '五', '六']
+const monthLabel = computed(() => `${view.value.getFullYear()} 年 ${view.value.getMonth() + 1} 月`)
+const cells = computed(() => {
+  const y = view.value.getFullYear()
+  const m = view.value.getMonth()
+  const first = new Date(y, m, 1).getDay()
+  const days = new Date(y, m + 1, 0).getDate()
+  const out = Array.from({ length: first }, () => null)
+  for (let d = 1; d <= days; d++) {
+    const iso = isoDate(new Date(y, m, d))
+    out.push({ d, iso, count: byDate.value[iso]?.length || 0 })
+  }
+  return out
+})
+
+function shift(n) {
+  view.value = new Date(view.value.getFullYear(), view.value.getMonth() + n, 1)
+}
+
+const dayOrders = computed(() =>
+  (byDate.value[selected.value] || []).slice().sort((a, b) => a.unit.localeCompare(b.unit, 'zh-Hant')),
+)
+const demand = computed(() => productTotals(dayOrders.value))
+const shipped = computed(() => dayOrders.value.filter((o) => o.status === 'shipped').length)
+const selLabel = computed(() => {
+  if (!selected.value) return ''
+  const [, m, d] = selected.value.split('-')
+  return `${m}/${d}`
+})
+
+// 備貨清單：複製成純文字，方便貼到 LINE 或傳給倉庫
+async function copyList() {
+  const lines = [
+    `【${selLabel.value} 備貨清單】共 ${dayOrders.value.length} 筆、${sumQty(dayOrders.value)} 件`,
+    ...demand.value.map((r) => `・${r.name} × ${r.qty}`),
+    '',
+    '【客戶明細】',
+    ...dayOrders.value.map((o) => `${o.unit} ${o.customer_name}：${o.items.map((i) => `${i.name}×${i.qty}`).join('、')}`),
+  ]
+  try {
+    await navigator.clipboard.writeText(lines.join('\n'))
+    toast('已複製備貨清單')
+  } catch {
+    toast('複製失敗，請手動選取')
+  }
+}
+</script>
+
+<template>
+  <section>
+    <div class="month-row">
+      <h2 class="page-title serif num">{{ monthLabel }}</h2>
+      <div class="nav">
+        <button type="button" class="icon-btn" aria-label="上個月" @click="shift(-1)">
+          <AppIcon name="chevron-left" :size="20" />
+        </button>
+        <button type="button" class="icon-btn" aria-label="下個月" @click="shift(1)">
+          <AppIcon name="chevron-right" :size="20" />
+        </button>
+      </div>
+    </div>
+    <p class="hint">點選日期查看當日出貨與備貨需求</p>
+
+    <div class="panel cal">
+      <div class="grid head" aria-hidden="true">
+        <span v-for="w in weekdays" :key="w">{{ w }}</span>
+      </div>
+      <div class="grid" role="grid" :aria-label="monthLabel">
+        <template v-for="(c, i) in cells" :key="i">
+          <span v-if="!c" />
+          <button
+            v-else
+            type="button"
+            class="day"
+            :class="{ has: c.count, on: c.iso === selected, today: c.iso === store.today }"
+            :aria-pressed="c.iso === selected"
+            :aria-label="`${c.d} 日${c.count ? `，${c.count} 筆出貨` : ''}`"
+            @click="selected = c.iso"
+          >
+            <span class="d num">{{ c.d }}</span>
+            <span v-if="c.count" class="n num">{{ c.count }} 筆</span>
+          </button>
+        </template>
+      </div>
+    </div>
+
+    <div class="overview-head">
+      <h2 class="section num">{{ selLabel }} 出貨總覽</h2>
+      <button v-if="dayOrders.length" type="button" class="btn soft" @click="copyList">
+        <AppIcon name="copy" :size="18" /> 備貨清單
+      </button>
+    </div>
+
+    <template v-if="dayOrders.length">
+      <div class="stats three">
+        <div class="panel stat">
+          <p class="k">出貨訂單</p>
+          <p class="v">{{ dayOrders.length }}<small>筆</small></p>
+        </div>
+        <div class="panel stat">
+          <p class="k">商品總數</p>
+          <p class="v">{{ sumQty(dayOrders) }}<small>件</small></p>
+        </div>
+        <div class="panel stat wide">
+          <p class="k">訂單金額</p>
+          <p class="v">${{ sumTotal(dayOrders).toLocaleString('zh-TW') }}</p>
+        </div>
+      </div>
+
+      <h2 class="section">當日商品需求統計</h2>
+      <table class="panel table">
+        <thead>
+          <tr><th scope="col">商品</th><th scope="col" class="r">所需數量</th></tr>
+        </thead>
+        <tbody>
+          <tr v-for="r in demand" :key="r.product_id">
+            <td>{{ r.name }}</td>
+            <td class="r num"><strong>{{ r.qty }}</strong> 件</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div class="overview-head">
+        <h2 class="section">對應客戶清單</h2>
+        <span class="progress num">已出貨 {{ shipped }} / {{ dayOrders.length }}</span>
+      </div>
+      <ul class="panel rows">
+        <OrderRow v-for="o in dayOrders" :key="o.id" :order="o" meta="items" />
+      </ul>
+    </template>
+    <p v-else class="panel empty">這天沒有出貨訂單</p>
+  </section>
+</template>
+
+<style scoped>
+.month-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 12px;
+}
+.page-title {
+  margin: 0;
+  font-size: 1.7rem;
+  letter-spacing: 0.04em;
+}
+.nav {
+  display: flex;
+  gap: 6px;
+}
+.icon-btn {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+.icon-btn:active {
+  background: var(--sand-1);
+}
+.hint {
+  margin: 4px 0 14px;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.cal {
+  padding: 10px 8px 12px;
+}
+.grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+}
+.grid.head span {
+  padding: 6px 0;
+  text-align: center;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+.day {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 1px;
+  min-height: 54px;
+  border-radius: 12px;
+  border: 1.5px solid transparent;
+  color: var(--ink-soft);
+  transition:
+    background-color 160ms,
+    border-color 160ms,
+    transform 120ms;
+}
+.day:active {
+  transform: scale(0.95);
+}
+.day .d {
+  font-size: 1rem;
+}
+.day .n {
+  font-size: 0.7rem;
+  color: var(--primary-ink);
+  font-weight: 700;
+}
+.day.has {
+  background: var(--sand-1);
+  color: var(--ink);
+}
+.day.today .d {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.day.on {
+  background: var(--sand-2);
+  border-color: var(--primary);
+}
+
+.overview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.overview-head .btn {
+  margin-top: 16px;
+}
+.progress {
+  margin-top: 16px;
+  font-size: 0.88rem;
+  color: var(--muted);
+}
+.stats.three .wide {
+  grid-column: 1 / -1;
+}
+@media (min-width: 720px) {
+  .stats.three .wide {
+    grid-column: auto;
+  }
+}
+
+.table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  overflow: hidden;
+}
+.table th,
+.table td {
+  padding: 12px 16px;
+  text-align: left;
+}
+.table th {
+  font-size: 0.85rem;
+  font-weight: 500;
+  color: var(--muted);
+  border-bottom: 1px solid var(--line);
+}
+.table tr + tr td {
+  border-top: 1px solid var(--line);
+}
+.table .r {
+  text-align: right;
+}
+</style>

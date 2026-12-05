@@ -1,0 +1,12 @@
+[build]
+  command = "npm run build"
+  publish = "dist"
+
+[build.environment]
+  NODE_VERSION = "22"
+
+# SPA：所有路徑都交給 Vue Router
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200

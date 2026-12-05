@@ -1,0 +1,273 @@
+// 前台與後台的資料存取。沒有設定 Supabase 時使用 src/data/demoDb.js 的示範資料。
+// Supabase 資料表（之後建立）：products、banners、site_settings（單列）、orders；圖片放 storage bucket「media」
+import { supabase } from '../lib/supabase'
+import { db, save, newId, toLocalInput } from '../data/demoDb'
+import { normalizePayments } from '../utils/payments'
+
+const wait = (ms) => new Promise((r) => setTimeout(r, ms))
+const clone = (v) => JSON.parse(JSON.stringify(v))
+
+/* ---------- 商品 ---------- */
+
+// 前台：只取上架中的商品
+export async function fetchProducts() {
+  if (!supabase) {
+    await wait(200)
+    return clone(db().products.filter((p) => p.is_active).sort((a, b) => a.sort_order - b.sort_order)).map(
+      ({ cost, shopee_price, store_price, ...p }) => p, // 成本、店內價、蝦皮價只給後台
+    )
+  }
+  const { data, error } = await supabase
+    .from('products')
+    .select('id, name, spec, price, category, image_url')
+    .eq('is_active', true)
+    .order('sort_order')
+  if (error) throw error
+  return data
+}
+
+// 後台：全部商品（含下架）
+export async function fetchAllProducts() {
+  if (!supabase) return clone(db().products.sort((a, b) => a.sort_order - b.sort_order))
+  const { data, error } = await supabase.from('products').select('*, product_costs(cost, store_price, shopee_price)').order('sort_order')
+  if (error) throw error
+  return data.map(flattenCost)
+}
+
+// 把 product_costs 關聯攤平成 cost、shopee_price 欄位
+function flattenCost({ product_costs, ...p }) {
+  const c = Array.isArray(product_costs) ? product_costs[0] : product_costs
+  return { ...p, cost: c?.cost ?? null, store_price: c?.store_price ?? null, shopee_price: c?.shopee_price ?? null }
+}
+
+export async function saveProduct(product) {
+  if (!supabase) {
+    await wait(300)
+    const list = db().products
+    if (product.id) {
+      const i = list.findIndex((p) => p.id === product.id)
+      list[i] = { ...list[i], ...product }
+    } else {
+      product = { ...product, id: newId('p'), sort_order: list.length, is_active: product.is_active ?? true }
+      list.push(product)
+    }
+    save()
+    return clone(product)
+  }
+  const { id, cost, store_price, shopee_price, ...fields } = product
+  const q = id ? supabase.from('products').update(fields).eq('id', id) : supabase.from('products').insert(fields)
+  const { data, error } = await q.select().single()
+  if (error) throw error
+  // 成本存在只有後台讀得到的 product_costs 表
+  if (cost !== undefined || store_price !== undefined || shopee_price !== undefined) {
+    const row = { product_id: data.id, updated_at: new Date().toISOString() }
+    if (cost !== undefined) row.cost = cost
+    if (store_price !== undefined) row.store_price = store_price
+    if (shopee_price !== undefined) row.shopee_price = shopee_price
+    const { error: e2 } = await supabase.from('product_costs').upsert(row)
+    if (e2) throw e2
+    return { ...data, cost: cost ?? null, store_price: store_price ?? null, shopee_price: shopee_price ?? null }
+  }
+  return { ...data, ...(await fetchCost(data.id)) }
+}
+
+async function fetchCost(id) {
+  const { data } = await supabase.from('product_costs').select('cost, store_price, shopee_price').eq('product_id', id).maybeSingle()
+  return { cost: data?.cost ?? null, store_price: data?.store_price ?? null, shopee_price: data?.shopee_price ?? null }
+}
+
+export async function deleteProduct(id) {
+  if (!supabase) {
+    const d = db()
+    d.products = d.products.filter((p) => p.id !== id)
+    save()
+    return
+  }
+  const { error } = await supabase.from('products').delete().eq('id', id)
+  if (error) throw error
+}
+
+/* ---------- 分類 ---------- */
+
+export async function fetchCategories() {
+  if (!supabase) return clone(db().categories.sort((a, b) => a.sort_order - b.sort_order))
+  const { data, error } = await supabase.from('categories').select('id, name, sort_order').order('sort_order')
+  if (error) throw error
+  return data
+}
+
+export async function saveCategory(cat) {
+  if (!supabase) {
+    const list = db().categories
+    if (cat.id) Object.assign(list.find((c) => c.id === cat.id), cat)
+    else {
+      cat = { ...cat, id: newId('c'), sort_order: cat.sort_order ?? list.length }
+      list.push(cat)
+    }
+    save()
+    return clone(cat)
+  }
+  const { id, ...fields } = cat
+  const q = id ? supabase.from('categories').update(fields).eq('id', id) : supabase.from('categories').insert(fields)
+  const { data, error } = await q.select('id, name, sort_order').single()
+  if (error) throw error
+  return data
+}
+
+// 刪除分類：該分類的商品會變成「未分類」
+export async function deleteCategory(id) {
+  if (!supabase) {
+    const d = db()
+    d.categories = d.categories.filter((c) => c.id !== id)
+    d.products.forEach((p) => p.category === id && (p.category = null))
+    save()
+    return
+  }
+  const { error } = await supabase.from('categories').delete().eq('id', id)
+  if (error) throw error
+}
+
+/* ---------- Banner ---------- */
+
+export async function fetchBanners() {
+  if (!supabase) return clone(db().banners.sort((a, b) => a.sort_order - b.sort_order))
+  const { data, error } = await supabase
+    .from('banners')
+    .select('id, image_url, title, subtitle, alt, sort_order')
+    .order('sort_order')
+  if (error) throw error
+  return data
+}
+
+export async function saveBanner(banner) {
+  if (!supabase) {
+    const list = db().banners
+    if (banner.id) {
+      const i = list.findIndex((b) => b.id === banner.id)
+      list[i] = { ...list[i], ...banner }
+    } else {
+      banner = { ...banner, id: newId('b'), sort_order: list.length }
+      list.push(banner)
+    }
+    save()
+    return clone(banner)
+  }
+  const { id, ...fields } = banner
+  const q = id ? supabase.from('banners').update(fields).eq('id', id) : supabase.from('banners').insert(fields)
+  const { data, error } = await q.select().single()
+  if (error) throw error
+  return data
+}
+
+export async function deleteBanner(id) {
+  if (!supabase) {
+    const d = db()
+    d.banners = d.banners.filter((b) => b.id !== id)
+    save()
+    return
+  }
+  const { error } = await supabase.from('banners').delete().eq('id', id)
+  if (error) throw error
+}
+
+/* ---------- 團購設定 ---------- */
+// { logo_url, community_name, order_open_at, order_close_at（datetime-local 字串）,
+//   delivery_dates: ['YYYY-MM-DD'], payment_methods: { cash: { enabled, label }, ecpay: { enabled, label } } }
+
+export async function fetchSettings() {
+  if (!supabase) {
+    const s = clone(db().settings)
+    return { ...s, payment_methods: normalizePayments(s.payment_methods) }
+  }
+  const { data, error } = await supabase.from('site_settings').select('*').limit(1).maybeSingle()
+  if (error) throw error
+  if (!data) return null
+  return {
+    ...data,
+    payment_methods: normalizePayments(data.payment_methods),
+    order_open_at: data.order_open_at ? toLocalInput(new Date(data.order_open_at)) : '',
+    order_close_at: data.order_close_at ? toLocalInput(new Date(data.order_close_at)) : '',
+  }
+}
+
+export async function saveSettings(settings) {
+  if (!supabase) {
+    await wait(300)
+    db().settings = clone(settings)
+    save()
+    return clone(settings)
+  }
+  const row = {
+    ...settings,
+    id: 1,
+    updated_at: new Date().toISOString(),
+    order_open_at: settings.order_open_at ? new Date(settings.order_open_at).toISOString() : null,
+    order_close_at: settings.order_close_at ? new Date(settings.order_close_at).toISOString() : null,
+  }
+  const { error } = await supabase.from('site_settings').upsert(row)
+  if (error) throw error
+  return settings
+}
+
+/* ---------- 訂單 ---------- */
+
+// 回傳 { id, total, payment_label }；Supabase 模式由資料庫依商品現價重新計算金額
+export async function submitOrder(order) {
+  if (!supabase) {
+    await wait(800)
+    const d = db()
+    const id = 'FF' + String(d.orders.length + 1).padStart(5, '0')
+    const payment_status = order.payment_method === 'cash' ? 'paid' : 'unpaid'
+    d.orders.push({ ...order, id, created_at: new Date().toISOString(), status: 'pending', payment_status })
+    save()
+    return { id, total: order.total, payment_label: order.payment_label, payment_status }
+  }
+  const { data, error } = await supabase.rpc('place_order', {
+    payload: {
+      customer_name: order.customer_name,
+      unit: order.unit,
+      delivery_date: order.delivery_date,
+      payment_method: order.payment_method,
+      items: order.items.map((i) => ({ product_id: i.product_id, qty: i.qty })),
+    },
+  })
+  if (error) throw new Error(error.message || '訂單送出失敗')
+  return data
+}
+
+export async function fetchOrders() {
+  if (!supabase) return clone(db().orders)
+  const { data, error } = await supabase.from('orders').select('*').order('created_at')
+  if (error) throw error
+  return data
+}
+
+// status: pending 待確認 → confirmed 已確認 → shipped 已出貨
+export async function updateOrderStatus(id, status) {
+  if (!supabase) {
+    const o = db().orders.find((x) => x.id === id)
+    if (o) o.status = status
+    save()
+    return
+  }
+  const { error } = await supabase.from('orders').update({ status }).eq('id', id)
+  if (error) throw error
+}
+
+/* ---------- 圖片上傳 ---------- */
+// 示範模式存成 data URL；Supabase 模式上傳到 storage 的 media bucket
+export async function uploadImage(blob, folder) {
+  if (!supabase) {
+    return await new Promise((resolve, reject) => {
+      const r = new FileReader()
+      r.onload = () => resolve(r.result)
+      r.onerror = reject
+      r.readAsDataURL(blob)
+    })
+  }
+  const ext = blob.type === 'image/png' ? 'png' : 'webp'
+  const path = `${folder}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`
+  const { error } = await supabase.storage.from('media').upload(path, blob, { contentType: blob.type })
+  if (error) throw error
+  return supabase.storage.from('media').getPublicUrl(path).data.publicUrl
+}

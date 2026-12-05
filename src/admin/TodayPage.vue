@@ -1,0 +1,87 @@
+<script setup>
+import { computed } from 'vue'
+import { useAdminStore, productTotals, sumQty, sumTotal } from '../stores/admin'
+import AppIcon from '../components/AppIcon.vue'
+import BarList from './components/BarList.vue'
+import OrderRow from './components/OrderRow.vue'
+
+const store = useAdminStore()
+
+const todays = computed(() =>
+  store.orders
+    .filter((o) => store.createdOn(o) === store.today)
+    .sort((a, b) => b.created_at.localeCompare(a.created_at)),
+)
+const ranking = computed(() => productTotals(todays.value).map((r) => ({ label: r.name, value: r.qty })))
+const pending = computed(() => todays.value.filter((o) => o.status === 'pending').length)
+const dateLabel = new Date().toLocaleDateString('zh-TW', { year: 'numeric', month: '2-digit', day: '2-digit', weekday: 'short' })
+</script>
+
+<template>
+  <section>
+    <div class="title-row">
+      <h2 class="page-title serif">今日概況</h2>
+      <p class="date num">{{ dateLabel }}</p>
+    </div>
+
+    <div class="stats">
+      <div class="panel stat">
+        <p class="k">今日訂單 <AppIcon name="bag" :size="18" /></p>
+        <p class="v">{{ todays.length }}<small>筆</small></p>
+      </div>
+      <div class="panel stat">
+        <p class="k">今日訂單金額 <AppIcon name="wallet" :size="18" /></p>
+        <p class="v">${{ sumTotal(todays).toLocaleString('zh-TW') }}</p>
+      </div>
+      <div class="panel stat">
+        <p class="k">售出商品數 <AppIcon name="box" :size="18" /></p>
+        <p class="v">{{ sumQty(todays) }}<small>件</small></p>
+      </div>
+      <div class="panel stat" :class="{ attention: pending > 0 }">
+        <p class="k">待確認訂單 <AppIcon name="clock" :size="18" /></p>
+        <p class="v">{{ pending }}<small>筆</small></p>
+      </div>
+    </div>
+
+    <h2 class="section">今日商品銷售排行</h2>
+    <div class="panel pad">
+      <BarList v-if="ranking.length" :rows="ranking" />
+      <p v-else class="empty">今天還沒有訂單</p>
+    </div>
+
+    <h2 class="section">最新訂單</h2>
+    <ul v-if="todays.length" class="panel rows">
+      <OrderRow v-for="o in todays" :key="o.id" :order="o" />
+    </ul>
+    <p v-else-if="!store.loading" class="panel empty">今天還沒有訂單</p>
+  </section>
+</template>
+
+<style scoped>
+.title-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin: 12px 0 14px;
+}
+.page-title {
+  margin: 0;
+  font-size: 1.7rem;
+  letter-spacing: 0.04em;
+}
+.date {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+.pad {
+  padding: 18px 16px;
+}
+.attention {
+  border-color: var(--sand-3);
+  background: #fbf1e9;
+}
+.attention .v {
+  color: var(--primary-ink);
+}
+</style>
