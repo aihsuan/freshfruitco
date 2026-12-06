@@ -1,6 +1,7 @@
 // Cloudflare Turnstile：在結帳頁放一個驗證元件，送出訂單時取得一次性的 token
 // 大多數客人不需要點任何東西（appearance: interaction-only，只有需要時才出現勾選框）
 import { TURNSTILE_SITE_KEY } from '../config/security'
+import { supabase } from '../lib/supabase'
 
 const SRC = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit'
 let loading = null
@@ -22,7 +23,8 @@ function loadScript() {
   return loading
 }
 
-export const turnstileEnabled = () => !!TURNSTILE_SITE_KEY
+// 示範模式（沒接 Supabase）不需要驗證
+export const turnstileEnabled = () => !!TURNSTILE_SITE_KEY && !!supabase
 
 // 建立驗證元件；回傳 { getToken(), reset(), remove() }
 export async function mountTurnstile(el) {
