@@ -545,20 +545,36 @@ export async function submitOrder(order, turnstileToken = '') {
 }
 
 // 後台只看正式訂單：LINE Pay 等待付款中、已取消的不算
-export async function fetchOrders() {
-  // 後台取消的訂單也載入（保留紀錄，在客戶紀錄裡看得到）；LINE Pay 沒付款自動取消的不算
+// 後台取消的訂單也載入（保留紀錄，在客戶紀錄裡看得到）；LINE Pay 沒付款自動取消的不算
+// 範圍：since ≤ 下單時間 < before（ISO 字串，不給就不限）；unpaidMonthly：只要還沒結清的月結訂單
+export async function fetchOrders({ since = null, before = null, unpaidMonthly = false } = {}) {
   if (!supabase)
     return clone(
-      db().orders.filter((o) => o.status !== 'awaiting_payment' && (o.status !== 'cancelled' || o.cancel_source === 'admin')),
+      db().orders.filter(
+        (o) =>
+          o.status !== 'awaiting_payment' &&
+          (o.status !== 'cancelled' || o.cancel_source === 'admin') &&
+          (!since || o.created_at >= since) &&
+          (!before || o.created_at < before) &&
+          (!unpaidMonthly || (o.payment_method === 'monthly' && o.payment_status !== 'paid' && o.status !== 'cancelled')),
+      ),
     )
-  const { data, error } = await supabase
-    .from('orders')
-    .select('*')
-    .neq('status', 'awaiting_payment')
-    .or('status.neq.cancelled,cancel_source.eq.admin')
-    .order('created_at')
-  if (error) throw error
-  return data
+  // 一次最多回傳 1000 筆，分頁讀完
+  const out = []
+  for (let from = 0; ; from += 1000) {
+    let q = supabase
+      .from('orders')
+      .select('*')
+      .neq('status', 'awaiting_payment')
+      .or('status.neq.cancelled,cancel_source.eq.admin')
+    if (since) q = q.gte('created_at', since)
+    if (before) q = q.lt('created_at', before)
+    if (unpaidMonthly) q = q.eq('payment_method', 'monthly').neq('payment_status', 'paid').neq('status', 'cancelled')
+    const { data, error } = await q.order('created_at').order('id').range(from, from + 999)
+    if (error) throw error
+    out.push(...data)
+    if (data.length < 1000) return out
+  }
 }
 
 // status: pending 待確認 → confirmed 已確認 → shipped 已出貨

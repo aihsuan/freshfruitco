@@ -26,16 +26,38 @@ export const useAdminStore = defineStore('admin', () => {
   const error = ref('')
   let loaded = false
 
+  // 訂單只先載入近 2 個月（上個月 1 號起）＋所有還沒結清的月結訂單（前期未結、逾期提醒要用）
+  // 看更早的月份、搜尋或打開客戶明細時，再用 ensureFrom / ensureAll 補載
+  const defaultSince = () => {
+    const n = new Date()
+    return new Date(n.getFullYear(), n.getMonth() - 1, 1)
+  }
+  const loadedFrom = ref(null) // Date；null＝全部都載入了
+  const loadingMore = ref(false)
+  const mergeOrders = (...lists) => {
+    const map = new Map()
+    for (const list of lists) for (const o of list) map.set(o.id, o)
+    return [...map.values()].sort((a, b) => a.created_at.localeCompare(b.created_at))
+  }
+
   async function load(force = false) {
     if (loaded && !force) return
     loading.value = true
     error.value = ''
     try {
-      ;[orders.value, products.value, communities.value] = await Promise.all([
-        fetchOrders(),
+      // 重新載入時保留已經補載的範圍
+      const from = loaded ? loadedFrom.value : defaultSince()
+      const since = from ? from.toISOString() : null
+      const [recent, oldUnpaid, p, c] = await Promise.all([
+        fetchOrders({ since }),
+        since ? fetchOrders({ before: since, unpaidMonthly: true }) : Promise.resolve([]),
         fetchAllProducts(),
         fetchCommunities(),
       ])
+      orders.value = mergeOrders(oldUnpaid, recent)
+      products.value = p
+      communities.value = c
+      loadedFrom.value = from
       // 記住的社區已不存在時回到全部
       if (scope.value !== 'all' && !communities.value.some((c) => c.id === scope.value)) setScope('all')
       loaded = true
@@ -45,6 +67,27 @@ export const useAdminStore = defineStore('admin', () => {
       loading.value = false
     }
   }
+
+  // 確保 date（Date）之後的訂單都載入了；date 為 null＝全部
+  let pending = Promise.resolve()
+  function ensureFrom(date) {
+    pending = pending.then(async () => {
+      const from = loadedFrom.value
+      if (!loaded || !from || (date && date >= from)) return
+      loadingMore.value = true
+      try {
+        const older = await fetchOrders({ since: date ? date.toISOString() : null, before: from.toISOString() })
+        orders.value = mergeOrders(older, orders.value)
+        loadedFrom.value = date
+      } catch {
+        error.value = '較早的訂單載入失敗，請稍後再試'
+      } finally {
+        loadingMore.value = false
+      }
+    })
+    return pending
+  }
+  const ensureAll = () => ensureFrom(null)
 
   // 回傳 { addedMonthly }：月結訂單確認時，客戶若還不在月結名單就自動加入
   async function setStatus(order, status) {
@@ -90,6 +133,10 @@ export const useAdminStore = defineStore('admin', () => {
     scopedOrders,
     scopedAll,
     loading,
+    loadedFrom,
+    loadingMore,
+    ensureFrom,
+    ensureAll,
     error,
     load,
     setStatus,

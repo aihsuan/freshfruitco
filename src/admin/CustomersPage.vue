@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { useAdminStore, customerKey, productTotals, sumQty, sumTotal } from '../stores/admin'
 import { pad } from '../data/demoDb'
 import AppIcon from '../components/AppIcon.vue'
@@ -58,6 +58,19 @@ const byCustomer = computed(() => {
   for (const c of map.values()) c.names = [...c.nameSet].join('、')
   return map
 })
+
+// 只先載入近 2 個月的訂單：選更早的月份就補載到那個月；搜尋或打開客戶明細時載入全部（累計消費、趨勢要用）
+watch(
+  [month, keyword, selectedKey, () => store.loadedFrom],
+  ([m, q, key]) => {
+    if (q.trim() || key) store.ensureAll()
+    else {
+      const [y, mo] = m.split('-').map(Number)
+      store.ensureFrom(new Date(y, mo - 1, 1))
+    }
+  },
+  { immediate: true },
+)
 
 // created_at 是 UTC，轉成本地時間再取月份
 const monthOf = (o) => ym(new Date(o.created_at))

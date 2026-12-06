@@ -24,6 +24,15 @@ const months = Array.from({ length: 12 }, (_, i) => {
   const d = new Date(now.getFullYear(), now.getMonth() - i, 1)
   return { value: ym(d), label: `${d.getFullYear()} 年 ${d.getMonth() + 1} 月` }
 })
+// 選更早的月份時補載那個月的訂單（還沒結清的月結訂單一開始就全部載入了）
+watch(
+  [month, () => store.loadedFrom],
+  ([m]) => {
+    const [y, mo] = m.split('-').map(Number)
+    store.ensureFrom(new Date(y, mo - 1, 1))
+  },
+  { immediate: true },
+)
 const monthLabel = computed(() => months.find((m) => m.value === month.value)?.label || month.value)
 
 const community = computed(() => store.current)

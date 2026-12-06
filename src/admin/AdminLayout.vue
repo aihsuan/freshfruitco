@@ -61,6 +61,7 @@ const tabs = [
 
     <main class="content">
       <h1 class="sr-only">{{ route.meta.title }}</h1>
+      <p v-if="store.loadingMore" class="loading-more" role="status">載入較早的訂單…</p>
       <p v-if="store.error" class="load-error" role="alert">
         {{ store.error }}
         <button type="button" class="btn soft" @click="store.load(true)">重新載入</button>
@@ -291,5 +292,18 @@ const tabs = [
 }
 .admin-fade-leave-to {
   opacity: 0;
+}
+.loading-more {
+  position: fixed;
+  left: 50%;
+  top: 12px;
+  z-index: 40;
+  translate: -50% 0;
+  margin: 0;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(58, 46, 38, 0.86);
+  color: #fff;
+  font-size: 0.85rem;
 }
 </style>

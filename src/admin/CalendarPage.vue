@@ -53,6 +53,13 @@ const cells = computed(() => {
   return out
 })
 
+// 只先載入近 2 個月的訂單：翻到更早的月份時補載（多抓前一個月，涵蓋提早下單的）
+watch(
+  [view, () => store.loadedFrom],
+  ([v]) => store.ensureFrom(new Date(v.getFullYear(), v.getMonth() - 1, 1)),
+  { immediate: true },
+)
+
 function shift(n) {
   view.value = new Date(view.value.getFullYear(), view.value.getMonth() + n, 1)
 }
