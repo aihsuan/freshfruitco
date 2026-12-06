@@ -37,7 +37,7 @@ const byCustomer = computed(() => {
   const map = new Map()
   for (const o of store.scopedOrders) {
     const k = customerKey(o)
-    // 宅配客戶以姓名＋電話顯示；社區取貨以戶別顯示；辦公室以訂購人顯示（部門放在下方）
+    // 宅配客戶以姓名＋電話顯示；社區取貨以戶別顯示；辦公室以訂購人顯示
     if (!map.has(k))
       map.set(k, {
         key: k,
@@ -51,7 +51,6 @@ const byCustomer = computed(() => {
     c.orders.push(o)
     if (!o.buyer_phone) {
       if (o.unit && o.customer_name) c.nameSet.add(o.customer_name)
-      if (!o.unit && o.department) c.nameSet.add(o.department)
     }
   }
   // 這一戶用過的姓名（有留才會有）
@@ -132,7 +131,7 @@ async function pick(c) {
       <div class="search">
         <AppIcon name="search" :size="18" class="s-icon" />
         <label for="cq" class="sr-only">搜尋客戶</label>
-        <input id="cq" v-model="keyword" class="input" type="search" placeholder="搜尋戶別、姓名、部門或電話" />
+        <input id="cq" v-model="keyword" class="input" type="search" placeholder="搜尋戶別、姓名或電話" />
       </div>
       <label for="cm" class="sr-only">月份</label>
       <select id="cm" v-model="month" class="input month">

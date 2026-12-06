@@ -22,10 +22,13 @@ const site = useSiteStore()
 const base = useBase()
 site.load(String(router.currentRoute.value.params.slug))
 
-// 訂購資訊格式：unit 社區取貨（戶別）／office 辦公室（訂購人＋部門）／delivery 宅配（訂購人姓名電話地址）
+// 訂購資訊格式：unit 社區取貨（戶別）／office 辦公室（訂購人＋幾點前送達）／delivery 宅配（訂購人姓名電話地址）
 const isDelivery = computed(() => site.community?.order_form === 'delivery')
 const isOffice = computed(() => site.community?.order_form === 'office')
 const isOpenDate = computed(() => site.community?.date_mode === 'open')
+
+// 辦公室：希望幾點前送達（24 小時制，08:00～20:00 每半小時）
+const DELIVER_TIMES = Array.from({ length: 25 }, (_, i) => `${String(8 + Math.floor(i / 2)).padStart(2, '0')}:${i % 2 ? '30' : '00'}`)
 
 const PROFILE_KEY = 'ffc-profile-v1'
 const saved = JSON.parse(localStorage.getItem(PROFILE_KEY) || '{}')
@@ -34,7 +37,7 @@ const form = reactive({
   name: saved.name || '',
   unit: saved.unit || '',
   office_name: saved.office_name || '',
-  department: saved.department || '',
+  deliver_by: '',
   date: '',
   payment: saved.payment || '',
   note: '',
@@ -190,7 +193,7 @@ async function submit() {
       community: community.value,
       customer_name: delivery ? form.buyer_name.trim() : office ? form.office_name.trim() : FEATURES.collectName ? form.name.trim() : '',
       unit: delivery || office ? '' : form.unit.trim(),
-      department: office ? form.department.trim() : '',
+      deliver_by: office ? form.deliver_by : '',
       delivery_date: form.date,
       payment_method: form.payment,
       payment_label: payments.value.find((p) => p.value === form.payment)?.label,
@@ -230,7 +233,6 @@ async function submit() {
         name: FEATURES.collectName ? form.name.trim() : '',
         unit: delivery || office ? saved.unit || '' : order.unit,
         office_name: office ? order.customer_name : saved.office_name || '',
-        department: office ? order.department : saved.department || '',
         payment: order.payment_method,
         ...(delivery
           ? {
@@ -311,8 +313,14 @@ async function submit() {
           <p id="e-office-name" class="error" role="alert">{{ errors.office_name }}</p>
         </div>
         <div class="field">
-          <label for="f-department" class="label">部門 <span class="tag">選填</span></label>
-          <input id="f-department" v-model="form.department" class="input" placeholder="例 業務部" autocomplete="organization-title" maxlength="40" />
+          <label for="f-deliver-by" class="label">希望幾點前送達 <span class="tag">選填</span></label>
+          <div class="select-wrap">
+            <select id="f-deliver-by" v-model="form.deliver_by" class="input num" :class="{ placeholder: !form.deliver_by }">
+              <option value="">不指定</option>
+              <option v-for="t in DELIVER_TIMES" :key="t" :value="t">{{ t }} 前</option>
+            </select>
+            <AppIcon name="chevron-down" class="select-icon" />
+          </div>
           <p class="error" aria-hidden="true" />
         </div>
       </template>
@@ -431,7 +439,7 @@ async function submit() {
 
       <div class="field">
         <label for="f-note" class="label">備註 <span class="tag">選填</span></label>
-        <textarea id="f-note" v-model="form.note" class="input note" rows="3" maxlength="300" placeholder="例：請放管理室、下午才在家" />
+        <textarea id="f-note" v-model="form.note" class="input note" rows="3" maxlength="300" :placeholder="isOffice ? '例：請送 XX 部門、請放櫃檯或會議室' : '例：請放管理室、下午才在家'" />
         <p class="error" aria-hidden="true" />
       </div>
 

@@ -43,11 +43,11 @@ async function togglePaid() {
 
 /* ---------- 取消訂單 ---------- */
 const who = () => props.order.customer_name || props.order.unit
-// 名字旁的補充：宅配＝寄送區域、辦公室＝部門、社區取貨有留姓名時＝戶別
+// 名字旁的補充：宅配＝寄送區域、辦公室＝幾點前送達、社區取貨有留姓名時＝戶別
 const place = computed(() => {
   const o = props.order
   if (o.buyer_name) return o.has_recipient ? o.recipient_district : o.buyer_district
-  if (!o.unit) return o.department || ''
+  if (!o.unit) return o.deliver_by ? `${o.deliver_by} 前送達` : ''
   return o.customer_name ? o.unit : ''
 })
 async function cancelOrder() {
@@ -199,7 +199,7 @@ async function advance() {
           </template>
           <template v-else-if="!order.unit">
             <div><dt>訂購人</dt><dd>{{ order.customer_name }}</dd></div>
-            <div v-if="order.department"><dt>部門</dt><dd>{{ order.department }}</dd></div>
+            <div v-if="order.deliver_by"><dt>送達時間</dt><dd class="num">{{ order.deliver_by }} 前</dd></div>
             <div><dt>社區</dt><dd>{{ order.community }}</dd></div>
           </template>
           <div v-else><dt>社區 / 戶別</dt><dd>{{ order.community }} {{ order.unit }}</dd></div>

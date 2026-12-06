@@ -312,7 +312,8 @@ watch(
               <div v-if="lk.result.buyer_name"><dt>訂購人</dt><dd>{{ lk.result.buyer_name }} <span class="num">{{ lk.result.buyer_phone }}</span></dd></div>
               <div v-if="lk.result.ship_area"><dt>寄送地區</dt><dd>{{ lk.result.ship_area }}</dd></div>
               <div v-if="!lk.result.buyer_name && lk.result.unit"><dt>戶別</dt><dd>{{ lk.result.unit }}</dd></div>
-              <div v-if="lk.result.customer_name"><dt>訂購人</dt><dd>{{ lk.result.customer_name }}<template v-if="lk.result.department">（{{ lk.result.department }}）</template></dd></div>
+              <div v-if="lk.result.customer_name"><dt>訂購人</dt><dd>{{ lk.result.customer_name }}</dd></div>
+              <div v-if="lk.result.deliver_by"><dt>送達時間</dt><dd class="num">{{ lk.result.deliver_by }} 前</dd></div>
             </dl>
             <ul class="lk-items">
               <li v-for="i in lk.result.items" :key="i.product_id"><span>{{ i.name }} × {{ i.qty }}</span><span class="num">{{ money(i.price * i.qty) }}</span></li>

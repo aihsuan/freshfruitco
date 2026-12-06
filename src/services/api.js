@@ -374,7 +374,7 @@ function demoStock(d, communityId, productId) {
 }
 
 // order: { community_slug, delivery_date, payment_method, note, items: [{ product_id, qty }],
-//   社區取貨：unit（customer_name 選填）；辦公室：customer_name（訂購人）、department；
+//   社區取貨：unit（customer_name 選填）；辦公室：customer_name（訂購人）、deliver_by（幾點前送達，選填）；
 //   宅配：buyer_*、has_recipient、recipient_* }
 // 回傳 { id, subtotal, shipping_fee, total, payment_label, payment_status, payment_token }
 // 金額與運費由資料庫依該社區設定重新計算
@@ -434,7 +434,7 @@ export async function submitOrder(order) {
       community_id: c.id,
       customer_name: isDelivery ? order.buyer_name.trim() : (order.customer_name || '').trim(),
       unit: isDelivery || isOffice ? '' : order.unit,
-      department: isOffice ? (order.department || '').trim().slice(0, 40) : '',
+      deliver_by: isOffice && /^([01]\d|2[0-3]):[0-5]\d$/.test(order.deliver_by || '') ? order.deliver_by : '',
       note: (order.note || '').trim().slice(0, 300),
       subtotal,
       shipping_fee: fee,
@@ -474,7 +474,7 @@ export async function submitOrder(order) {
       community_slug: order.community_slug,
       customer_name: order.customer_name,
       unit: order.unit,
-      department: order.department,
+      deliver_by: order.deliver_by || '',
       delivery_date: order.delivery_date,
       payment_method: order.payment_method,
       note: order.note,
@@ -690,7 +690,7 @@ export async function lookupOrder(slug, orderId, identifier) {
       delivery_date: o.delivery_date,
       unit: o.unit,
       customer_name: !o.unit && o.buyer_name == null ? o.customer_name : null,
-      department: o.department || '',
+      deliver_by: o.deliver_by || '',
       buyer_name: o.buyer_name ?? null,
       buyer_phone: ph.length >= 7 ? ph.slice(0, 4) + '•'.repeat(ph.length - 7) + ph.slice(-3) : ph ? '•••' : '',
       ship_area: o.has_recipient ? `${o.recipient_city}${o.recipient_district}` : `${o.buyer_city || ''}${o.buyer_district || ''}`,

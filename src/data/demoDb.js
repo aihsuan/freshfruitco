@@ -218,7 +218,7 @@ function upgrade(d) {
   // 示範辦公室放幾筆月結訂單，方便看月結客戶頁
   if (!d.orders.some((o) => o.community_id === 'c-office')) {
     const now = new Date()
-    const mk = (n, name, dept, items, back, paid) => {
+    const mk = (n, name, time, items, back, paid) => {
       const day = new Date(now)
       day.setDate(now.getDate() - back)
       const subtotal = items.reduce((s, i) => s + i.price * i.qty, 0)
@@ -229,7 +229,7 @@ function upgrade(d) {
         community_id: 'c-office',
         customer_name: name,
         unit: '',
-        department: dept,
+        deliver_by: time,
         note: '',
         subtotal,
         shipping_fee: 0,
@@ -246,10 +246,10 @@ function upgrade(d) {
     const p = d.products
     const it = (i, q) => ({ product_id: p[i].id, name: p[i].name, price: p[i].price, qty: q })
     d.orders.push(
-      mk(1, '陳經理', '業務部', [it(0, 2), it(1, 1)], 40, true),
-      mk(2, '陳經理', '業務部', [it(2, 3)], Math.min(now.getDate() - 1, 6), false),
-      mk(3, 'Amy', '行政部', [it(3, 1)], Math.min(now.getDate() - 1, 3), false),
-      mk(4, '陳經理', '業務部', [it(4, 2)], 0, false),
+      mk(1, '陳經理', '12:00', [it(0, 2), it(1, 1)], 40, true),
+      mk(2, '陳經理', '', [it(2, 3)], Math.min(now.getDate() - 1, 6), false),
+      mk(3, 'Amy', '15:30', [it(3, 1)], Math.min(now.getDate() - 1, 3), false),
+      mk(4, '陳經理', '14:00', [it(4, 2)], 0, false),
     )
   }
   return d

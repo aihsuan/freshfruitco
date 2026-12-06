@@ -60,7 +60,7 @@ function shift(n) {
 const dayOrders = computed(() =>
   (byDate.value[selected.value] || [])
     .slice()
-    .sort((a, b) => (a.unit || a.department || a.customer_name || '').localeCompare(b.unit || b.department || b.customer_name || '', 'zh-Hant')),
+    .sort((a, b) => (a.unit || a.customer_name || '').localeCompare(b.unit || b.customer_name || '', 'zh-Hant')),
 )
 const demand = computed(() => productTotals(dayOrders.value))
 const shipped = computed(() => dayOrders.value.filter((o) => o.status === 'shipped').length)
@@ -87,7 +87,7 @@ async function copyList() {
       }
       const who = o.unit
         ? `${o.unit}${o.customer_name ? ' ' + o.customer_name : ''}`
-        : `${o.customer_name}${o.department ? `（${o.department}）` : ''}`
+        : `${o.customer_name}${o.deliver_by ? `（${o.deliver_by} 前送達）` : ''}`
       return `${who}：${items}${o.note ? `（備註：${o.note}）` : ''}`
     }),
   ]

@@ -404,7 +404,7 @@ async function removeBanner(b) {
         <label class="radio-card" :class="{ on: settings.order_form === 'office' }">
           <input v-model="settings.order_form" type="radio" value="office" class="sr-only" @change="touch" />
           <strong>辦公室</strong>
-          <small>填訂購人（必填）與部門（選填），送到公司統一取貨</small>
+          <small>填訂購人（必填），可選希望幾點前送達，送到公司</small>
         </label>
         <label class="radio-card" :class="{ on: settings.order_form === 'delivery' }">
           <input v-model="settings.order_form" type="radio" value="delivery" class="sr-only" @change="touch" />

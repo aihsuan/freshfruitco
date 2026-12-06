@@ -1,5 +1,5 @@
 -- 辦公室訂購格式、月結與貨到付款
--- ・order_form 新增 office（辦公室）：訂購人必填、部門選填
+-- ・order_form 新增 office（辦公室）：訂購人必填、希望幾點前送達選填（24 小時制 HH:MM）
 -- ・付款方式新增 monthly（月結）、cod（貨到付款），預設關閉，各社區在團購設定開啟
 -- ・monthly_customers：各社區的月結客戶名單；只有名單上的客戶能選月結（下單時資料庫檢查）
 
@@ -19,7 +19,8 @@ alter table public.communities
     '{"cash": {"enabled": true, "label": "現金寄管理室"}, "linepay": {"enabled": false, "label": "LINE Pay"},
       "monthly": {"enabled": false, "label": "月結"}, "cod": {"enabled": false, "label": "貨到付款"}}';
 
-alter table public.orders add column if not exists department text not null default '';
+alter table public.orders add column if not exists deliver_by text not null default ''
+  check (deliver_by = '' or deliver_by ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$');
 
 -- ---------- 月結名單 ----------
 -- 比對用：去掉空白、-、括號，英文轉小寫（電話 0912-345-678 與 0912345678 視為相同）
@@ -105,7 +106,7 @@ declare
   fee integer := 0;
   v_unit text;
   v_name text;
-  v_dept text := '';
+  v_time text := '';
   monthly_key text;
 begin
   perform public.release_expired_payments();
@@ -149,13 +150,16 @@ begin
     v_name := left(trim(payload ->> 'buyer_name'), 40);
     v_unit := '';
   elsif c.order_form = 'office' then
-    -- 辦公室：訂購人必填、部門選填
+    -- 辦公室：訂購人必填、希望幾點前送達選填
     if coalesce(trim(payload ->> 'customer_name'), '') = '' then
       raise exception '請填寫訂購人';
     end if;
     v_name := left(trim(payload ->> 'customer_name'), 40);
     v_unit := '';
-    v_dept := left(coalesce(trim(payload ->> 'department'), ''), 40);
+    v_time := coalesce(trim(payload ->> 'deliver_by'), '');
+    if v_time <> '' and v_time !~ '^([01][0-9]|2[0-3]):[0-5][0-9]$' then
+      raise exception '送達時間格式不正確';
+    end if;
   else
     if coalesce(trim(payload ->> 'unit'), '') = '' then
       raise exception '請填寫戶別';
@@ -236,7 +240,7 @@ begin
 
   insert into public.orders (
     community, community_id, customer_name, unit, delivery_date, payment_method, payment_label,
-    items, subtotal, shipping_fee, total, payment_status, paid_at, status, payment_token, note, department,
+    items, subtotal, shipping_fee, total, payment_status, paid_at, status, payment_token, note, deliver_by,
     buyer_name, buyer_phone, buyer_city, buyer_district, buyer_address,
     has_recipient, recipient_name, recipient_phone, recipient_city, recipient_district, recipient_address
   ) values (
@@ -255,7 +259,7 @@ begin
     case when is_linepay then 'awaiting_payment' else 'pending' end,
     token,
     left(coalesce(trim(payload ->> 'note'), ''), 300),
-    v_dept,
+    v_time,
     case when is_delivery then left(trim(payload ->> 'buyer_name'), 40) end,
     case when is_delivery then public.clean_phone(payload ->> 'buyer_phone') end,
     case when is_delivery then left(trim(payload ->> 'buyer_city'), 10) end,
@@ -349,7 +353,7 @@ begin
     'delivery_date', o.delivery_date,
     'unit', o.unit,
     'customer_name', case when coalesce(o.unit, '') = '' and o.buyer_name is null then o.customer_name end,
-    'department', o.department,
+    'deliver_by', o.deliver_by,
     'buyer_name', o.buyer_name,
     'buyer_phone', mask_phone,
     'ship_area', coalesce(ship_city, '') || coalesce(ship_district, ''),
