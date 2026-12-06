@@ -134,8 +134,9 @@ async function doLookup() {
     lk.busy = false
   }
 }
-const statusText = (s) => (s === 'cancelled' ? '已取消' : STATUS[s]?.label || s)
-const statusTone = (s) => (s === 'cancelled' ? 'muted' : s === 'shipped' ? 'done' : s === 'confirmed' ? 'ok' : 'warn')
+// 給客人看的狀態：已確認的訂單顯示「配送中」（橘色）
+const statusText = (s) => ({ cancelled: '已取消', confirmed: '配送中' })[s] || STATUS[s]?.label || s
+const statusTone = (s) => (s === 'cancelled' ? 'muted' : s === 'shipped' ? 'done' : s === 'confirmed' ? 'ship' : 'warn')
 const weekdayZh = ['日', '一', '二', '三', '四', '五', '六']
 const fmtDate = (iso) => {
   if (!iso) return ''
@@ -760,6 +761,10 @@ watch(
 .lk-chip.warn {
   color: var(--primary-ink);
   background: #f3e1d6;
+}
+.lk-chip.ship {
+  color: #9a4a06;
+  background: #fde3c4;
 }
 .lk-chip.done {
   color: #fff;
