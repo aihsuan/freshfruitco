@@ -94,8 +94,14 @@ export function productTotals(orders) {
   return [...map.values()].sort((a, b) => b.qty - a.qty)
 }
 
-// 客戶辨識：宅配訂單用訂購人電話；社區取貨用「社區＋戶別」（同一戶不同家人合併）
-export const customerKey = (o) => (o.buyer_phone ? `tel|${o.buyer_phone}` : `${o.community}|${o.unit}`)
+// 客戶辨識：宅配訂單用訂購人電話；社區取貨用「社區＋戶別」（同一戶不同家人合併）；
+// 辦公室（沒有戶別）用「社區＋訂購人」
+export const customerKey = (o) =>
+  o.buyer_phone
+    ? `tel|${o.buyer_phone}`
+    : o.unit
+      ? `${o.community_id || o.community}|${o.unit}`
+      : `${o.community_id || o.community}|name|${String(o.customer_name || '').replace(/\s/g, '').toLowerCase()}`
 
 export const STATUS = {
   pending: { label: '待確認', tone: 'warn' },

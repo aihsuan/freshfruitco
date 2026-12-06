@@ -43,6 +43,13 @@ async function togglePaid() {
 
 /* ---------- 取消訂單 ---------- */
 const who = () => props.order.customer_name || props.order.unit
+// 名字旁的補充：宅配＝寄送區域、辦公室＝部門、社區取貨有留姓名時＝戶別
+const place = computed(() => {
+  const o = props.order
+  if (o.buyer_name) return o.has_recipient ? o.recipient_district : o.buyer_district
+  if (!o.unit) return o.department || ''
+  return o.customer_name ? o.unit : ''
+})
 async function cancelOrder() {
   const paidOnline = props.order.payment_method === 'linepay' && payStatus.value === 'paid'
   const paidCash = props.order.payment_method !== 'linepay' && payStatus.value === 'paid'
@@ -164,11 +171,11 @@ async function advance() {
           <span v-if="store.scope === 'all' && store.communities.length > 1" class="comm">{{ store.communityName(order.community_id) || order.community }}</span>
         </strong>
         <small v-if="meta === 'time'" class="num">
-          {{ time(order.created_at) }}{{ order.buyer_name ? ` · ${order.has_recipient ? order.recipient_district : order.buyer_district}` : order.customer_name ? ` · ${order.unit}` : '' }}
+          {{ time(order.created_at) }}{{ place ? ` · ${place}` : '' }}
           <span v-if="payStatus === 'unpaid'" class="unpaid"> · 待付款</span>
         </small>
         <small v-else>
-          <span v-if="payStatus === 'unpaid'" class="unpaid">待付款 · </span>{{ order.buyer_name ? `${order.has_recipient ? order.recipient_district : order.buyer_district} · ` : order.customer_name ? `${order.unit} · ` : '' }}{{ summary(order) }}
+          <span v-if="payStatus === 'unpaid'" class="unpaid">待付款 · </span>{{ place ? `${place} · ` : '' }}{{ summary(order) }}
         </small>
       </span>
       <span class="amount num">{{ money(order.total) }}</span>
@@ -188,6 +195,11 @@ async function advance() {
               <div><dt>收件人</dt><dd>{{ order.recipient_name }}　<a class="num tel" :href="`tel:${order.recipient_phone}`">{{ order.recipient_phone }}</a></dd></div>
               <div><dt>寄送地址</dt><dd>{{ fullAddress(order.recipient_city, order.recipient_district, order.recipient_address) }}</dd></div>
             </template>
+            <div><dt>社區</dt><dd>{{ order.community }}</dd></div>
+          </template>
+          <template v-else-if="!order.unit">
+            <div><dt>訂購人</dt><dd>{{ order.customer_name }}</dd></div>
+            <div v-if="order.department"><dt>部門</dt><dd>{{ order.department }}</dd></div>
             <div><dt>社區</dt><dd>{{ order.community }}</dd></div>
           </template>
           <div v-else><dt>社區 / 戶別</dt><dd>{{ order.community }} {{ order.unit }}</dd></div>

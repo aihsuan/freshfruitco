@@ -4,6 +4,19 @@ import { useAdminStore, customerKey, productTotals, sumQty, sumTotal } from '../
 import { pad } from '../data/demoDb'
 import AppIcon from '../components/AppIcon.vue'
 import MonthBars from './components/MonthBars.vue'
+import MonthlyCustomers from './components/MonthlyCustomers.vue'
+
+// 分頁：消費紀錄｜月結客戶（之後可再加其他分析）
+const TABS = [
+  { id: 'history', label: '消費紀錄' },
+  { id: 'monthly', label: '月結客戶' },
+]
+const TAB_KEY = 'ffc-admin-customers-tab'
+const tab = ref(TABS.some((t) => t.id === sessionStorage.getItem(TAB_KEY)) ? sessionStorage.getItem(TAB_KEY) : 'history')
+function setTab(id) {
+  tab.value = id
+  sessionStorage.setItem(TAB_KEY, id)
+}
 
 const store = useAdminStore()
 const now = new Date()
@@ -24,11 +37,11 @@ const byCustomer = computed(() => {
   const map = new Map()
   for (const o of store.scopedOrders) {
     const k = customerKey(o)
-    // 宅配客戶以姓名＋電話顯示；社區取貨以戶別顯示
+    // 宅配客戶以姓名＋電話顯示；社區取貨以戶別顯示；辦公室以訂購人顯示（部門放在下方）
     if (!map.has(k))
       map.set(k, {
         key: k,
-        unit: o.buyer_phone ? o.buyer_name : o.unit,
+        unit: o.buyer_phone ? o.buyer_name : o.unit || o.customer_name,
         phone: o.buyer_phone || '',
         community: o.community,
         nameSet: new Set(),
@@ -36,7 +49,10 @@ const byCustomer = computed(() => {
       })
     const c = map.get(k)
     c.orders.push(o)
-    if (o.customer_name && !o.buyer_phone) c.nameSet.add(o.customer_name)
+    if (!o.buyer_phone) {
+      if (o.unit && o.customer_name) c.nameSet.add(o.customer_name)
+      if (!o.unit && o.department) c.nameSet.add(o.department)
+    }
   }
   // 這一戶用過的姓名（有留才會有）
   for (const c of map.values()) c.names = [...c.nameSet].join('、')
@@ -92,13 +108,31 @@ async function pick(c) {
 
 <template>
   <section>
-    <h2 class="page-title serif">客戶消費紀錄</h2>
+    <h2 class="page-title serif">客戶紀錄</h2>
 
+    <div class="tabs" role="tablist" aria-label="客戶紀錄分頁">
+      <button
+        v-for="t in TABS"
+        :key="t.id"
+        type="button"
+        role="tab"
+        class="tab"
+        :class="{ on: tab === t.id }"
+        :aria-selected="tab === t.id"
+        @click="setTab(t.id)"
+      >
+        {{ t.label }}
+      </button>
+    </div>
+
+    <MonthlyCustomers v-if="tab === 'monthly'" />
+
+    <template v-else>
     <div class="filters">
       <div class="search">
         <AppIcon name="search" :size="18" class="s-icon" />
         <label for="cq" class="sr-only">搜尋客戶</label>
-        <input id="cq" v-model="keyword" class="input" type="search" placeholder="搜尋戶別、姓名或電話" />
+        <input id="cq" v-model="keyword" class="input" type="search" placeholder="搜尋戶別、姓名、部門或電話" />
       </div>
       <label for="cm" class="sr-only">月份</label>
       <select id="cm" v-model="month" class="input month">
@@ -166,6 +200,7 @@ async function pick(c) {
         </p>
       </article>
     </Transition>
+    </template>
   </section>
 </template>
 
@@ -174,6 +209,35 @@ async function pick(c) {
   margin: 12px 0 14px;
   font-size: 1.7rem;
   letter-spacing: 0.04em;
+}
+.tabs {
+  display: inline-flex;
+  gap: 4px;
+  padding: 4px;
+  margin-bottom: 14px;
+  border-radius: var(--radius-pill);
+  background: var(--sand-1);
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.tab {
+  flex: none;
+  min-height: 38px;
+  padding: 0 18px;
+  border-radius: var(--radius-pill);
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: var(--ink-soft);
+  transition:
+    background-color 180ms,
+    color 180ms,
+    box-shadow 180ms;
+}
+.tab.on {
+  background: var(--surface);
+  color: var(--primary-ink);
+  box-shadow: 0 1px 3px rgba(90, 60, 35, 0.14);
 }
 .filters {
   display: grid;

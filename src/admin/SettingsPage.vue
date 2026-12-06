@@ -395,11 +395,16 @@ async function removeBanner(b) {
     <!-- 訂購資訊格式 -->
     <div class="panel card">
       <h3>訂購資訊格式</h3>
-      <div class="radio-cards" role="radiogroup" aria-label="訂購資訊格式">
+      <div class="radio-cards forms" role="radiogroup" aria-label="訂購資訊格式">
         <label class="radio-card" :class="{ on: settings.order_form === 'unit' }">
           <input v-model="settings.order_form" type="radio" value="unit" class="sr-only" @change="touch" />
           <strong>社區取貨</strong>
           <small>填戶別，送到社區統一取貨（例如 lufu）</small>
+        </label>
+        <label class="radio-card" :class="{ on: settings.order_form === 'office' }">
+          <input v-model="settings.order_form" type="radio" value="office" class="sr-only" @change="touch" />
+          <strong>辦公室</strong>
+          <small>填訂購人（必填）與部門（選填），送到公司統一取貨</small>
         </label>
         <label class="radio-card" :class="{ on: settings.order_form === 'delivery' }">
           <input v-model="settings.order_form" type="radio" value="delivery" class="sr-only" @change="touch" />
@@ -407,7 +412,7 @@ async function removeBanner(b) {
           <small>填訂購人姓名、電話、地址，可填不同收件人；依地址計算運費</small>
         </label>
       </div>
-      <p class="hint">兩種格式都有選填的「備註」欄。</p>
+      <p class="hint">每種格式都有選填的「備註」欄。</p>
 
       <template v-if="settings.order_form === 'delivery'">
         <div class="field fee-field">
@@ -506,7 +511,7 @@ async function removeBanner(b) {
             maxlength="20"
             @input="touch"
           />
-          <p class="hint">{{ d.id === 'cash' ? '現金 / 線下付款' : 'LINE Pay 線上付款' }}</p>
+          <p class="hint">{{ d.hint }}</p>
           <p v-if="errors['pay_' + d.id]" class="error" role="alert">{{ errors['pay_' + d.id] }}</p>
         </div>
         <button
@@ -585,7 +590,7 @@ async function removeBanner(b) {
           <button type="button" role="switch" class="switch" :aria-checked="settings.enable_lookup" aria-label="開放訂單查詢" @click="(settings.enable_lookup = !settings.enable_lookup), touch()" />
         </div>
         <p class="hint">
-          開啟後，前台右上角會出現「訂單查詢」按鈕。客人輸入訂單編號＋{{ settings.order_form === 'delivery' ? '訂購人姓名' : '戶別' }}就能查進度；電話、地址會部分遮蔽。
+          開啟後，前台右上角會出現「訂單查詢」按鈕。客人輸入訂單編號＋{{ settings.order_form === 'unit' ? '戶別' : '訂購人姓名' }}就能查進度；電話、地址會部分遮蔽。
         </p>
       </div>
 
@@ -727,6 +732,9 @@ async function removeBanner(b) {
   grid-template-columns: 1fr 1fr;
   gap: 10px;
   margin-bottom: 8px;
+}
+.radio-cards.forms {
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
 }
 .radio-card {
   display: grid;

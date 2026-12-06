@@ -110,7 +110,7 @@ function clearSearch() {
 const showIntro = computed(() => !!site.community?.show_intro)
 const showLookup = computed(() => !!site.community?.enable_lookup)
 const panel = ref('') // '' | 'intro' | 'lookup'
-const lookupKeyLabel = computed(() => (site.community?.order_form === 'delivery' ? '訂購人姓名' : '戶別'))
+const lookupKeyLabel = computed(() => (['delivery', 'office'].includes(site.community?.order_form) ? '訂購人姓名' : '戶別'))
 const lk = reactive({ id: '', key: '', busy: false, error: '', result: null })
 function openPanel(p) {
   panel.value = p
@@ -312,6 +312,7 @@ watch(
               <div v-if="lk.result.buyer_name"><dt>訂購人</dt><dd>{{ lk.result.buyer_name }} <span class="num">{{ lk.result.buyer_phone }}</span></dd></div>
               <div v-if="lk.result.ship_area"><dt>寄送地區</dt><dd>{{ lk.result.ship_area }}</dd></div>
               <div v-if="!lk.result.buyer_name && lk.result.unit"><dt>戶別</dt><dd>{{ lk.result.unit }}</dd></div>
+              <div v-if="lk.result.customer_name"><dt>訂購人</dt><dd>{{ lk.result.customer_name }}<template v-if="lk.result.department">（{{ lk.result.department }}）</template></dd></div>
             </dl>
             <ul class="lk-items">
               <li v-for="i in lk.result.items" :key="i.product_id"><span>{{ i.name }} × {{ i.qty }}</span><span class="num">{{ money(i.price * i.qty) }}</span></li>

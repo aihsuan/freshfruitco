@@ -58,7 +58,9 @@ function shift(n) {
 }
 
 const dayOrders = computed(() =>
-  (byDate.value[selected.value] || []).slice().sort((a, b) => a.unit.localeCompare(b.unit, 'zh-Hant')),
+  (byDate.value[selected.value] || [])
+    .slice()
+    .sort((a, b) => (a.unit || a.department || a.customer_name || '').localeCompare(b.unit || b.department || b.customer_name || '', 'zh-Hant')),
 )
 const demand = computed(() => productTotals(dayOrders.value))
 const shipped = computed(() => dayOrders.value.filter((o) => o.status === 'shipped').length)
@@ -83,7 +85,10 @@ async function copyList() {
           : `${o.buyer_name} ${o.buyer_phone} ${fullAddress(o.buyer_city, o.buyer_district, o.buyer_address)}`
         return `${r}：${items}${o.note ? `（備註：${o.note}）` : ''}`
       }
-      return `${o.unit}${o.customer_name ? ' ' + o.customer_name : ''}：${items}${o.note ? `（備註：${o.note}）` : ''}`
+      const who = o.unit
+        ? `${o.unit}${o.customer_name ? ' ' + o.customer_name : ''}`
+        : `${o.customer_name}${o.department ? `（${o.department}）` : ''}`
+      return `${who}：${items}${o.note ? `（備註：${o.note}）` : ''}`
     }),
   ]
   try {

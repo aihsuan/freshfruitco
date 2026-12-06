@@ -102,6 +102,10 @@ const lead = computed(() => {
               <div><dt>寄送地址</dt><dd>{{ fullAddress(order.recipient_city, order.recipient_district, order.recipient_address) }}</dd></div>
             </template>
           </template>
+          <template v-else-if="!order.unit && order.customer_name">
+            <div><dt>訂購人</dt><dd>{{ order.customer_name }}</dd></div>
+            <div v-if="order.department"><dt>部門</dt><dd>{{ order.department }}</dd></div>
+          </template>
           <template v-else>
             <div><dt>社區 / 戶別</dt><dd>{{ order.community }} {{ order.unit }}</dd></div>
             <div v-if="order.customer_name"><dt>訂購人</dt><dd>{{ order.customer_name }}</dd></div>

@@ -1,7 +1,10 @@
-// 付款方式：代號固定（cash、linepay），名稱與是否開啟由後台「團購設定」決定
+// 付款方式：代號固定，名稱與是否開啟由後台「團購設定」決定
+// on：資料裡沒有這個付款方式時是否預設開啟（月結、貨到付款是後來加的，預設關閉）
 export const PAYMENT_DEFAULTS = [
-  { id: 'cash', label: '現金寄管理室' },
-  { id: 'linepay', label: 'LINE Pay' },
+  { id: 'cash', label: '現金寄管理室', on: true, hint: '現金 / 線下付款' },
+  { id: 'linepay', label: 'LINE Pay', on: true, hint: 'LINE Pay 線上付款' },
+  { id: 'monthly', label: '月結', on: false, hint: '只有「客戶紀錄 → 月結客戶」名單上的客戶能選' },
+  { id: 'cod', label: '貨到付款', on: false, hint: '送達時收款，訂單先記為待付款' },
 ]
 
 // 統一成 { cash: { enabled, label }, linepay: { enabled, label } }
@@ -16,7 +19,7 @@ export function normalizePayments(pm) {
   for (const d of PAYMENT_DEFAULTS) {
     const v = src[d.id]
     if (v && typeof v === 'object') out[d.id] = { enabled: v.enabled !== false, label: v.label?.trim() || d.label }
-    else out[d.id] = { enabled: v ?? true, label: d.label }
+    else out[d.id] = { enabled: v ?? d.on, label: d.label }
   }
   return out
 }

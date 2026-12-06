@@ -4,7 +4,7 @@ import { demoProducts, defaultCategories } from './products'
 import { demoBanners } from './banners'
 import { normalizePayments } from '../utils/payments'
 
-const KEY = 'ffc-demo-db-v3' // v3：多社區＋宅配格式
+const KEY = 'ffc-demo-db-v3' // v3：多社區＋宅配格式（之後新增的欄位在 db() 補上）
 
 export const pad = (n) => String(n).padStart(2, '0')
 export const isoDate = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
@@ -146,10 +146,32 @@ function seedCommunities() {
     contact_line: '@freshfruit',
     enable_lookup: true,
   })
-  // 幸福社區示範「宅配＋不限日期」格式
+  // 幸福社區示範「宅配＋不限日期」格式；示範辦公室示範「辦公室＋月結」
   return [
     mk('c-lufu', 'lufu', '示例社區', 0),
     { ...mk('c-happy', 'happy', '幸福社區', 1), order_form: 'delivery', date_mode: 'open' },
+    officeCommunity(mk),
+  ]
+}
+
+function officeCommunity(mk) {
+  return {
+    ...mk('c-office', 'office', '示範辦公室', 2),
+    order_form: 'office',
+    payment_methods: normalizePayments({
+      cash: { enabled: true, label: '現金' },
+      linepay: { enabled: true },
+      monthly: { enabled: true },
+      cod: { enabled: true },
+    }),
+  }
+}
+
+function seedMonthly() {
+  return [
+    { id: 'm1', community_id: 'c-office', match_key: '陳經理', company: '業務部', phone: '0422223333', note: '每月 5 號對帳', created_at: new Date().toISOString() },
+    { id: 'm2', community_id: 'c-office', match_key: 'Amy', company: '行政部', phone: '', note: '', created_at: new Date().toISOString() },
+    { id: 'm3', community_id: 'c-lufu', match_key: 'A棟 8F-2', company: '', phone: '0912000111', note: '', created_at: new Date().toISOString() },
   ]
 }
 
@@ -180,7 +202,57 @@ function seed() {
     communities,
     community_products,
     orders,
+    monthly_customers: seedMonthly(),
   }
+}
+
+// 舊的示範資料補上後來新增的社區與月結名單
+function upgrade(d) {
+  if (!d.communities.some((c) => c.id === 'c-office')) {
+    const base = d.communities[0]
+    d.communities.push(officeCommunity((id, slug, name, i) => ({ ...JSON.parse(JSON.stringify(base)), id, slug, name, sort_order: i, is_default: false })))
+    for (const p of d.products)
+      d.community_products.push({ community_id: 'c-office', product_id: p.id, is_visible: true, price: null, stock_limit: null, sold: 0 })
+  }
+  if (!d.monthly_customers) d.monthly_customers = seedMonthly()
+  // 示範辦公室放幾筆月結訂單，方便看月結客戶頁
+  if (!d.orders.some((o) => o.community_id === 'c-office')) {
+    const now = new Date()
+    const mk = (n, name, dept, items, back, paid) => {
+      const day = new Date(now)
+      day.setDate(now.getDate() - back)
+      const subtotal = items.reduce((s, i) => s + i.price * i.qty, 0)
+      return {
+        id: 'FO' + String(n).padStart(4, '0'),
+        created_at: day.toISOString(),
+        community: '示範辦公室',
+        community_id: 'c-office',
+        customer_name: name,
+        unit: '',
+        department: dept,
+        note: '',
+        subtotal,
+        shipping_fee: 0,
+        total: subtotal,
+        delivery_date: isoDate(day),
+        payment_method: 'monthly',
+        payment_label: '月結',
+        items,
+        status: back > 0 ? 'shipped' : 'pending',
+        payment_status: paid ? 'paid' : 'unpaid',
+        paid_at: paid ? day.toISOString() : null,
+      }
+    }
+    const p = d.products
+    const it = (i, q) => ({ product_id: p[i].id, name: p[i].name, price: p[i].price, qty: q })
+    d.orders.push(
+      mk(1, '陳經理', '業務部', [it(0, 2), it(1, 1)], 40, true),
+      mk(2, '陳經理', '業務部', [it(2, 3)], Math.min(now.getDate() - 1, 6), false),
+      mk(3, 'Amy', '行政部', [it(3, 1)], Math.min(now.getDate() - 1, 3), false),
+      mk(4, '陳經理', '業務部', [it(4, 2)], 0, false),
+    )
+  }
+  return d
 }
 
 let cache = null
@@ -193,9 +265,9 @@ export function db() {
     }
     if (!cache) {
       cache = seed()
-      save()
     }
-
+    upgrade(cache)
+    save()
   }
   return cache
 }

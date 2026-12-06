@@ -7,7 +7,7 @@ import { useSiteStore } from '../stores/site'
 import { useBase } from '../composables/useBase'
 import { normalizePayments, PAYMENT_DEFAULTS } from '../utils/payments'
 import { FEATURES } from '../config/features'
-import { submitOrder, startLinePay, cancelPendingPayment } from '../services/api'
+import { submitOrder, startLinePay, cancelPendingPayment, canUseMonthly } from '../services/api'
 import { saveLastOrder, savePendingPay } from '../utils/lastOrder'
 import { shippingFee, validPhone, openDateRange, freeZoneText } from '../utils/shipping'
 import { TW_CITIES, TW_DISTRICTS, zipOf } from '../data/twDistricts'
@@ -22,8 +22,9 @@ const site = useSiteStore()
 const base = useBase()
 site.load(String(router.currentRoute.value.params.slug))
 
-// 訂購資訊格式：unit 社區取貨（戶別）／delivery 宅配（訂購人姓名電話地址）
+// 訂購資訊格式：unit 社區取貨（戶別）／office 辦公室（訂購人＋部門）／delivery 宅配（訂購人姓名電話地址）
 const isDelivery = computed(() => site.community?.order_form === 'delivery')
+const isOffice = computed(() => site.community?.order_form === 'office')
 const isOpenDate = computed(() => site.community?.date_mode === 'open')
 
 const PROFILE_KEY = 'ffc-profile-v1'
@@ -32,6 +33,8 @@ const saved = JSON.parse(localStorage.getItem(PROFILE_KEY) || '{}')
 const form = reactive({
   name: saved.name || '',
   unit: saved.unit || '',
+  office_name: saved.office_name || '',
+  department: saved.department || '',
   date: '',
   payment: saved.payment || '',
   note: '',
@@ -77,7 +80,11 @@ const openRange = computed(() => openDateRange(site.community))
 
 const payments = computed(() => {
   const pm = normalizePayments(site.settings?.payment_methods)
-  return PAYMENT_DEFAULTS.filter((d) => pm[d.id].enabled).map((d) => ({ value: d.id, label: pm[d.id].label }))
+  return PAYMENT_DEFAULTS.filter((d) => pm[d.id].enabled).map((d) => ({
+    value: d.id,
+    label: pm[d.id].label,
+    note: d.id === 'monthly' ? '限月結客戶' : '',
+  }))
 })
 // 已記住的付款方式若被後台關閉就清掉
 watch(
@@ -110,6 +117,8 @@ const rules = computed(() => {
       r.recipient_address = () =>
         form.recipient_city && form.recipient_district && filled(form.recipient_address) ? '' : '請選擇縣市、區並填寫詳細地址'
     }
+  } else if (isOffice.value) {
+    r.office_name = () => (filled(form.office_name) ? '' : '請輸入訂購人')
   } else {
     if (FEATURES.collectName) r.name = () => (filled(form.name) ? '' : '請輸入訂購人姓名')
     r.unit = () => (filled(form.unit) ? '' : '請輸入戶別')
@@ -142,6 +151,7 @@ const focusId = (key) =>
   ({
     buyer_address: form.buyer_city ? (form.buyer_district ? 'f-buyer-address' : 'f-buyer-district') : 'f-buyer-city',
     recipient_address: form.recipient_city ? (form.recipient_district ? 'f-recipient-address' : 'f-recipient-district') : 'f-recipient-city',
+    office_name: 'f-office-name',
   })[key] || `f-${key.replace('_', '-')}`
 
 async function submit() {
@@ -162,11 +172,25 @@ async function submit() {
   submitError.value = ''
   try {
     const delivery = isDelivery.value
+    const office = isOffice.value
+    const slug = site.community?.slug || String(router.currentRoute.value.params.slug)
+    // 月結：先確認這位客戶在月結名單上（辦公室＝訂購人、社區取貨＝戶別、宅配＝電話）
+    if (form.payment === 'monthly') {
+      const key = office ? form.office_name : delivery ? form.buyer_phone : form.unit
+      if (!(await canUseMonthly(slug, key))) {
+        errors.payment = `月結限名單上的客戶，請確認${office ? '訂購人' : delivery ? '電話' : '戶別'}，或改選其他付款方式`
+        submitting.value = false
+        await nextTick()
+        document.querySelector('input[name=payment][value=monthly]')?.focus()
+        return
+      }
+    }
     const order = {
-      community_slug: site.community?.slug || String(router.currentRoute.value.params.slug),
+      community_slug: slug,
       community: community.value,
-      customer_name: delivery ? form.buyer_name.trim() : FEATURES.collectName ? form.name.trim() : '',
-      unit: delivery ? '' : form.unit.trim(),
+      customer_name: delivery ? form.buyer_name.trim() : office ? form.office_name.trim() : FEATURES.collectName ? form.name.trim() : '',
+      unit: delivery || office ? '' : form.unit.trim(),
+      department: office ? form.department.trim() : '',
       delivery_date: form.date,
       payment_method: form.payment,
       payment_label: payments.value.find((p) => p.value === form.payment)?.label,
@@ -204,7 +228,9 @@ async function submit() {
       PROFILE_KEY,
       JSON.stringify({
         name: FEATURES.collectName ? form.name.trim() : '',
-        unit: delivery ? saved.unit || '' : order.unit,
+        unit: delivery || office ? saved.unit || '' : order.unit,
+        office_name: office ? order.customer_name : saved.office_name || '',
+        department: office ? order.department : saved.department || '',
         payment: order.payment_method,
         ...(delivery
           ? {
@@ -277,8 +303,22 @@ async function submit() {
         <p class="error" aria-hidden="true" />
       </div>
 
+      <!-- 格式：辦公室 -->
+      <template v-if="isOffice">
+        <div class="field">
+          <label for="f-office-name" class="label">訂購人</label>
+          <input id="f-office-name" v-model="form.office_name" class="input" :class="{ invalid: errors.office_name }" placeholder="請輸入姓名" autocomplete="name" maxlength="40" :aria-invalid="!!errors.office_name" aria-describedby="e-office-name" />
+          <p id="e-office-name" class="error" role="alert">{{ errors.office_name }}</p>
+        </div>
+        <div class="field">
+          <label for="f-department" class="label">部門 <span class="tag">選填</span></label>
+          <input id="f-department" v-model="form.department" class="input" placeholder="例 業務部" autocomplete="organization-title" maxlength="40" />
+          <p class="error" aria-hidden="true" />
+        </div>
+      </template>
+
       <!-- 格式 1：社區取貨 -->
-      <template v-if="!isDelivery">
+      <template v-else-if="!isDelivery">
         <div v-if="FEATURES.collectName" class="field">
           <label for="f-name" class="label">訂購人</label>
           <input id="f-name" v-model="form.name" class="input" :class="{ invalid: errors.name }" placeholder="請輸入姓名" autocomplete="name" :aria-invalid="!!errors.name" aria-describedby="e-name" />
@@ -380,7 +420,10 @@ async function submit() {
           <label v-for="p in payments" :key="p.value" class="option" :class="{ on: form.payment === p.value }">
             <input :id="p.value === payments[0]?.value ? 'f-payment' : undefined" v-model="form.payment" type="radio" name="payment" :value="p.value" class="sr-only" />
             <span class="radio" aria-hidden="true" />
-            {{ p.label }}
+            <span class="opt-text">
+              {{ p.label }}
+              <small v-if="p.note" class="opt-note">{{ p.note }}</small>
+            </span>
           </label>
         </div>
         <p id="e-payment" class="error" role="alert">{{ errors.payment }}</p>
@@ -682,5 +725,15 @@ async function submit() {
   to {
     transform: rotate(360deg);
   }
+}
+.opt-text {
+  display: inline-flex;
+  flex-direction: column;
+  line-height: 1.3;
+}
+.opt-note {
+  font-size: 0.78rem;
+  font-weight: 500;
+  color: var(--muted);
 }
 </style>

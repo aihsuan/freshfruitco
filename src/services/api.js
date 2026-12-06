@@ -10,6 +10,8 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms))
 const clone = (v) => JSON.parse(JSON.stringify(v))
 const isoOrNull = (v) => (v ? new Date(v).toISOString() : null)
 const localOrEmpty = (v) => (v ? toLocalInput(new Date(v)) : '')
+// 月結名單比對：去掉空白、-、括號，英文轉小寫（與資料庫 monthly_norm 相同）
+export const monthlyNorm = (s) => String(s || '').replace(/[\s\-()]/g, '').toLowerCase()
 
 /* =====================================================================
    前台
@@ -372,7 +374,8 @@ function demoStock(d, communityId, productId) {
 }
 
 // order: { community_slug, delivery_date, payment_method, note, items: [{ product_id, qty }],
-//   社區取貨：unit（customer_name 選填）；宅配：buyer_*、has_recipient、recipient_* }
+//   社區取貨：unit（customer_name 選填）；辦公室：customer_name（訂購人）、department；
+//   宅配：buyer_*、has_recipient、recipient_* }
 // 回傳 { id, subtotal, shipping_fee, total, payment_label, payment_status, payment_token }
 // 金額與運費由資料庫依該社區設定重新計算
 export async function submitOrder(order) {
@@ -383,7 +386,10 @@ export async function submitOrder(order) {
     if (!c) throw new Error('找不到這個社區')
     if (c.is_paused) throw new Error('本期團購尚未開放')
     const isDelivery = c.order_form === 'delivery'
-    if (isDelivery) {
+    const isOffice = c.order_form === 'office'
+    if (isOffice) {
+      if (!order.customer_name?.trim()) throw new Error('請填寫訂購人')
+    } else if (isDelivery) {
       if (!order.buyer_name?.trim()) throw new Error('請填寫訂購人姓名')
       if (!validPhone(order.buyer_phone)) throw new Error('請填寫正確的訂購人電話')
       if (!order.buyer_city || !order.buyer_district || !order.buyer_address?.trim()) throw new Error('請填寫完整的訂購人地址')
@@ -393,6 +399,11 @@ export async function submitOrder(order) {
         if (!order.recipient_city || !order.recipient_district || !order.recipient_address?.trim()) throw new Error('請填寫完整的收件人地址')
       }
     } else if (!order.unit?.trim()) throw new Error('請填寫戶別')
+    if (order.payment_method === 'monthly') {
+      const key = isOffice ? order.customer_name : isDelivery ? order.buyer_phone : order.unit
+      const ok = (d.monthly_customers || []).some((m) => m.community_id === c.id && monthlyNorm(m.match_key) === monthlyNorm(key))
+      if (!ok || !monthlyNorm(key)) throw new Error('這位客戶不在月結名單，請改選其他付款方式')
+    }
     if (c.date_mode === 'open') {
       const { min, max } = openDateRange(c)
       if (!order.delivery_date || order.delivery_date < min || order.delivery_date > max) throw new Error('這個出貨日期無法選擇')
@@ -421,8 +432,9 @@ export async function submitOrder(order) {
       created_at: new Date().toISOString(),
       community: c.name,
       community_id: c.id,
-      customer_name: isDelivery ? order.buyer_name.trim() : order.customer_name || '',
-      unit: isDelivery ? '' : order.unit,
+      customer_name: isDelivery ? order.buyer_name.trim() : (order.customer_name || '').trim(),
+      unit: isDelivery || isOffice ? '' : order.unit,
+      department: isOffice ? (order.department || '').trim().slice(0, 40) : '',
       note: (order.note || '').trim().slice(0, 300),
       subtotal,
       shipping_fee: fee,
@@ -462,6 +474,7 @@ export async function submitOrder(order) {
       community_slug: order.community_slug,
       customer_name: order.customer_name,
       unit: order.unit,
+      department: order.department,
       delivery_date: order.delivery_date,
       payment_method: order.payment_method,
       note: order.note,
@@ -665,7 +678,7 @@ export async function lookupOrder(slug, orderId, identifier) {
     const id = String(orderId || '').replace(/\s/g, '').toUpperCase()
     const o = c && d.orders.find((x) => x.id === id && x.community_id === c.id && x.status !== 'awaiting_payment')
     if (!o || !norm(identifier)) return null
-    const target = o.buyer_name != null || c.order_form === 'delivery' ? o.buyer_name : o.unit
+    const target = o.buyer_name != null || c.order_form === 'delivery' ? o.buyer_name : o.unit ? o.unit : o.customer_name
     if (norm(target) !== norm(identifier)) return null
     const ph = o.buyer_phone || ''
     return clone({
@@ -676,6 +689,8 @@ export async function lookupOrder(slug, orderId, identifier) {
       payment_label: o.payment_label,
       delivery_date: o.delivery_date,
       unit: o.unit,
+      customer_name: !o.unit && o.buyer_name == null ? o.customer_name : null,
+      department: o.department || '',
       buyer_name: o.buyer_name ?? null,
       buyer_phone: ph.length >= 7 ? ph.slice(0, 4) + '•'.repeat(ph.length - 7) + ph.slice(-3) : ph ? '•••' : '',
       ship_area: o.has_recipient ? `${o.recipient_city}${o.recipient_district}` : `${o.buyer_city || ''}${o.buyer_district || ''}`,
@@ -688,6 +703,85 @@ export async function lookupOrder(slug, orderId, identifier) {
   const { data, error } = await supabase.rpc('lookup_order', { p_slug: slug, p_order_id: orderId, p_identifier: identifier })
   if (error) throw error
   return data
+}
+
+/* =====================================================================
+   月結客戶名單（各社區）
+   ===================================================================== */
+
+// 前台：這個人（辦公室＝訂購人、社區取貨＝戶別、宅配＝電話）能不能用月結。不會拿到名單本身
+export async function canUseMonthly(slug, identifier) {
+  if (!monthlyNorm(identifier)) return false
+  if (!supabase) {
+    await wait(250)
+    const d = db()
+    const c = d.communities.find((x) => x.slug === slug && x.is_active)
+    return !!c && (d.monthly_customers || []).some((m) => m.community_id === c.id && monthlyNorm(m.match_key) === monthlyNorm(identifier))
+  }
+  const { data, error } = await supabase.rpc('can_use_monthly', { p_slug: slug, p_identifier: identifier })
+  if (error) throw error
+  return !!data
+}
+
+export async function fetchMonthlyCustomers(communityId) {
+  if (!supabase) return clone((db().monthly_customers || []).filter((m) => m.community_id === communityId))
+  const { data, error } = await supabase.from('monthly_customers').select('*').eq('community_id', communityId).order('created_at')
+  if (error) throw error
+  return data
+}
+
+// m: { id?, community_id, match_key, company, phone, note }
+export async function saveMonthlyCustomer(m) {
+  const row = {
+    community_id: m.community_id,
+    match_key: (m.match_key || '').trim(),
+    company: (m.company || '').trim(),
+    phone: (m.phone || '').trim(),
+    note: (m.note || '').trim(),
+  }
+  if (!row.match_key) throw new Error('請填寫比對用的名稱')
+  if (!supabase) {
+    const d = db()
+    d.monthly_customers ||= []
+    const dup = d.monthly_customers.find(
+      (x) => x.community_id === row.community_id && x.id !== m.id && monthlyNorm(x.match_key) === monthlyNorm(row.match_key),
+    )
+    if (dup) throw new Error('名單裡已經有這位客戶')
+    const cur = m.id && d.monthly_customers.find((x) => x.id === m.id)
+    if (cur) Object.assign(cur, row)
+    else d.monthly_customers.push({ ...row, id: newId('m'), created_at: new Date().toISOString() })
+    save()
+    return
+  }
+  const q = m.id
+    ? supabase.from('monthly_customers').update(row).eq('id', m.id)
+    : supabase.from('monthly_customers').insert(row)
+  const { error } = await q
+  if (error) throw new Error(error.code === '23505' ? '名單裡已經有這位客戶' : error.message)
+}
+
+export async function deleteMonthlyCustomer(id) {
+  if (!supabase) {
+    const d = db()
+    d.monthly_customers = (d.monthly_customers || []).filter((x) => x.id !== id)
+    save()
+    return
+  }
+  const { error } = await supabase.from('monthly_customers').delete().eq('id', id)
+  if (error) throw error
+}
+
+// 一次把多張訂單標記為已付款（月結結清）
+export async function markOrdersPaid(ids) {
+  if (!ids.length) return
+  const paid_at = new Date().toISOString()
+  if (!supabase) {
+    for (const o of db().orders) if (ids.includes(o.id)) Object.assign(o, { payment_status: 'paid', paid_at })
+    save()
+    return
+  }
+  const { error } = await supabase.from('orders').update({ payment_status: 'paid', paid_at }).in('id', ids)
+  if (error) throw error
 }
 
 // 查 LINE Pay 付款中訂單的結果 → 'placed' | 'cancelled' | 'awaiting'
