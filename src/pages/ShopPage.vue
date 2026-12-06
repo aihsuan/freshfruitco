@@ -272,7 +272,7 @@ watch(
         <div class="share-card info-card" role="dialog" aria-modal="true" aria-labelledby="intro-title">
           <button type="button" class="sheet-close" aria-label="關閉" @click="panel = ''"><AppIcon name="x" :size="22" /></button>
           <img v-if="site.community?.logo_url" :src="site.community.logo_url" alt="" class="intro-logo" />
-          <h2 id="intro-title" class="serif">{{ site.community?.name }}</h2>
+          <h2 id="intro-title" class="sr-only">社區簡介</h2>
           <p class="intro-text">{{ site.community?.intro }}</p>
           <div v-if="site.community?.contact_phone || site.community?.contact_line" class="contact">
             <a v-if="site.community?.contact_phone" :href="`tel:${site.community.contact_phone}`" class="contact-item">
