@@ -215,6 +215,11 @@ function upgrade(d) {
       d.community_products.push({ community_id: 'c-office', product_id: p.id, is_visible: true, price: null, stock_limit: null, sold: 0 })
   }
   if (!d.monthly_customers) d.monthly_customers = seedMonthly()
+  if (!d.featured_seeded) {
+    d.featured_seeded = true
+    const lufu = d.community_products.filter((x) => x.community_id === 'c-lufu')
+    ;[3, 0, 5].forEach((i, n) => lufu[i] && (lufu[i].featured_rank = n + 1))
+  }
   // 示範辦公室放幾筆月結訂單，方便看月結客戶頁
   if (!d.orders.some((o) => o.community_id === 'c-office')) {
     const now = new Date()

@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onActivated, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useCartStore } from '../stores/cart'
 import { fetchCategories, lookupOrder } from '../services/api'
@@ -11,6 +11,7 @@ import { decodeCart } from '../utils/shareCart'
 import { FEATURES } from '../config/features'
 import { money } from '../utils/format'
 import ProductCard from '../components/ProductCard.vue'
+import { readTaste } from '../utils/taste'
 import BannerCarousel from '../components/BannerCarousel.vue'
 import AppIcon from '../components/AppIcon.vue'
 
@@ -44,13 +45,33 @@ watch(categories, (list) => {
 
 // 搜尋：名稱或規格「包含」關鍵字即符合，不分大小寫
 const norm = (s) => (s || '').toLowerCase().replace(/\s+/g, '')
+// 「全部」時：後台選的人氣商品（1～6 樣）排最前，接著是這支手機買過／加過購物車的，最後照原本順序
+// 喜好只在進入頁面時讀一次，避免一邊加購物車一邊跳位置
+const taste = ref({})
+watch(
+  () => String(route.params.slug || ''),
+  (slug) => (taste.value = readTaste(slug)),
+  { immediate: true },
+)
+// 從購物車、完成頁回來時更新（KeepAlive 不會重新建立頁面）
+onActivated(() => (taste.value = readTaste(String(route.params.slug || ''))))
 const visible = computed(() => {
   const q = norm(keyword.value)
-  return products.value.filter(
+  const list = products.value.filter(
     (p) =>
       (active.value === 'all' || p.category === active.value) &&
       (!q || norm(p.name).includes(q) || norm(p.spec).includes(q)),
   )
+  if (active.value !== 'all') return list
+  const t = taste.value
+  const order = new Map(list.map((p, i) => [p.id, i]))
+  return list.slice().sort((a, b) => {
+    const fa = a.featured_rank ?? 99
+    const fb = b.featured_rank ?? 99
+    if (fa !== fb) return fa - fb
+    if (fa === 99 && (t[b.id] || 0) !== (t[a.id] || 0)) return (t[b.id] || 0) - (t[a.id] || 0)
+    return order.get(a.id) - order.get(b.id)
+  })
 })
 
 async function load(force = false) {

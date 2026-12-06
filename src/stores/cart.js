@@ -1,4 +1,5 @@
 import { defineStore } from 'pinia'
+import { noteAdded } from '../utils/taste'
 import { computed, ref, watch } from 'vue'
 import { remainingOf } from '../utils/stock'
 
@@ -45,6 +46,7 @@ export const useCartStore = defineStore('cart', () => {
 
   // 不超過剩餘數量
   function add(product) {
+    noteAdded(slug.value, product.id)
     const max = remainingOf(product)
     const line = items.value[product.id]
     if (line) line.qty = Math.min(line.qty + 1, max)

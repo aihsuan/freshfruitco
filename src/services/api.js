@@ -40,6 +40,7 @@ export async function fetchStorefront(slug) {
           price: cp.price ?? p.price,
           stock_limit: cp.stock_limit ?? p.stock_limit ?? null,
           sold: cp.sold || 0,
+          featured_rank: cp.featured_rank ?? null,
         }
       })
       .filter(Boolean)
@@ -260,6 +261,29 @@ export async function saveProduct(product, communities = null) {
     .single()
   if (e4) throw e4
   return withExtras(full)
+}
+
+// 人氣商品：changes = [{ community_id, product_id, featured_rank }]（null＝取消）
+export async function saveFeatured(changes) {
+  if (!changes.length) return
+  if (!supabase) {
+    const d = db()
+    for (const ch of changes) {
+      const row = d.community_products.find((x) => x.community_id === ch.community_id && x.product_id === ch.product_id)
+      if (row) row.featured_rank = ch.featured_rank
+    }
+    save()
+    return
+  }
+  // 先清掉要變動的，再寫入新順序（同一社區的順序互換時不會卡住）
+  for (const ch of changes) {
+    const { error } = await supabase
+      .from('community_products')
+      .update({ featured_rank: ch.featured_rank })
+      .eq('community_id', ch.community_id)
+      .eq('product_id', ch.product_id)
+    if (error) throw error
+  }
 }
 
 export async function deleteProduct(id) {

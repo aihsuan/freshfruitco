@@ -9,6 +9,7 @@ import { normalizePayments, PAYMENT_DEFAULTS } from '../utils/payments'
 import { FEATURES } from '../config/features'
 import { submitOrder, startLinePay, cancelPendingPayment } from '../services/api'
 import { saveLastOrder, savePendingPay } from '../utils/lastOrder'
+import { notePurchased } from '../utils/taste'
 import { shippingFee, validPhone, openDateRange, freeZoneText } from '../utils/shipping'
 import { TW_CITIES, TW_DISTRICTS, zipOf } from '../data/twDistricts'
 import { money } from '../utils/format'
@@ -215,6 +216,7 @@ async function submit() {
       total: grand.value,
     }
     const res = await submitOrder(order)
+    notePurchased(slug, order.items.map((i) => i.product_id))
     // 記住這支手機的資料，下次自動帶入（不含收件人與備註）
     localStorage.setItem(
       PROFILE_KEY,

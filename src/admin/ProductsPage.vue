@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useAdminStore, stockOf } from '../stores/admin'
-import { saveProduct, deleteProduct, fetchCategories, saveCategory, deleteCategory } from '../services/api'
+import { saveProduct, deleteProduct, fetchCategories, saveCategory, deleteCategory, saveFeatured } from '../services/api'
 import { MEDIA } from '../config/media'
 import { SHOPEE_FEE_RATE, margin, marginText } from '../config/pricing'
 import { useToast } from './useToast'
@@ -229,6 +229,68 @@ async function submit() {
   }
 }
 
+/* 人氣商品：每個社區 1～6 樣，前台「全部」時排最前並加星號 */
+const MAX_FEATURED = 6
+const featuredIn = (cid) =>
+  store.products
+    .filter((p) => p.communities?.[cid]?.featured_rank)
+    .sort((a, b) => a.communities[cid].featured_rank - b.communities[cid].featured_rank)
+// 選了單一社區：該社區的人氣商品；全部社區：顯示「幾個社區設為人氣」
+const featuredList = computed(() => (scopeId.value ? featuredIn(scopeId.value) : []))
+const featuredCount = (p) => store.communities.filter((c) => p.communities?.[c.id]?.featured_rank).length
+const isFeatured = (p) => (scopeId.value ? !!p.communities?.[scopeId.value]?.featured_rank : featuredCount(p) > 0)
+const starBusy = ref(false)
+async function toggleStar(p) {
+  // 要變動的社區：單一社區就是它；全部社區＝這個商品有顯示的所有社區
+  const targets = scopeId.value
+    ? [scopeId.value]
+    : store.communities.filter((c) => p.communities?.[c.id]?.is_visible).map((c) => c.id)
+  const removing = isFeatured(p)
+  const changes = []
+  const full = []
+  for (const cid of targets) {
+    const row = p.communities?.[cid]
+    if (!row) continue
+    const list = featuredIn(cid).filter((x) => x.id !== p.id)
+    if (!removing) {
+      if (row.featured_rank) continue
+      if (list.length >= MAX_FEATURED) {
+        full.push(store.communityName(cid))
+        continue
+      }
+      list.push(p)
+    }
+    // 重新編號 1、2、3…，只寫有變動的
+    const want = new Map(list.map((x, i) => [x.id, i + 1]))
+    for (const x of [...featuredIn(cid), p]) {
+      const r = x.communities?.[cid]
+      if (!r) continue
+      const next = want.get(x.id) ?? null
+      if ((r.featured_rank ?? null) !== next && !changes.some((c) => c.community_id === cid && c.product_id === x.id))
+        changes.push({ community_id: cid, product_id: x.id, featured_rank: next, row: r })
+    }
+  }
+  if (!changes.length) {
+    if (full.length) toast(`${full.join('、')} 已經有 ${MAX_FEATURED} 樣人氣商品，請先取消其他的`)
+    else if (!targets.length) toast('這個商品目前沒有在任何社區顯示')
+    return
+  }
+  starBusy.value = true
+  try {
+    await saveFeatured(changes.map(({ row, ...c }) => c))
+    for (const c of changes) c.row.featured_rank = c.featured_rank
+    toast(
+      removing
+        ? `${p.name} 已取消人氣商品`
+        : `${p.name} 設為人氣商品${full.length ? `（${full.join('、')} 已滿 ${MAX_FEATURED} 樣，未加入）` : ''}`,
+    )
+  } catch {
+    toast('更新失敗，請再試一次')
+  } finally {
+    starBusy.value = false
+  }
+}
+
 async function toggle(p) {
   const prev = p.is_active
   p.is_active = !prev
@@ -272,6 +334,21 @@ async function remove() {
       </button>
     </div>
 
+    <div class="feat panel">
+      <p class="feat-head">
+        <AppIcon name="star" :size="16" class="feat-star" />
+        <strong>人氣商品</strong>
+        <span v-if="scopeId" class="num feat-n">{{ featuredList.length }} / {{ MAX_FEATURED }}</span>
+      </p>
+      <p v-if="scopeId && featuredList.length" class="feat-list">
+        <span v-for="(p, i) in featuredList" :key="p.id" class="feat-chip"><span class="num">{{ i + 1 }}</span> {{ p.name }}</span>
+      </p>
+      <p class="hint feat-hint">
+        按商品右邊的星號設定（每個社區最多 {{ MAX_FEATURED }} 樣，依設定順序排）。前台「全部」時排在最前面並標上「人氣」，接著是客人自己買過或加過購物車的商品。
+        <template v-if="!scopeId">目前是「全部社區」，按星號會套用到這個商品有顯示的所有社區。</template>
+      </p>
+    </div>
+
     <ul v-if="shown.length" class="panel rows">
       <li v-for="p in shown" :key="p.id" class="item" :class="{ off: !p.is_active }">
         <button type="button" class="main" :aria-label="`編輯 ${p.name}`" @click="openForm(p)">
@@ -288,6 +365,18 @@ async function remove() {
             </span>
             <span class="m-badge stock-badge num" :class="stockInfo(p).tone">{{ stockInfo(p).text }}</span>
           </span>
+        </button>
+        <button
+          type="button"
+          class="star-btn"
+          :class="{ on: isFeatured(p) }"
+          :aria-pressed="isFeatured(p)"
+          :aria-label="`${p.name} ${isFeatured(p) ? '取消人氣商品' : '設為人氣商品'}`"
+          :disabled="starBusy"
+          @click="toggleStar(p)"
+        >
+          <AppIcon name="star" :size="22" />
+          <span v-if="!scopeId && featuredCount(p)" class="star-n num">{{ featuredCount(p) }}</span>
         </button>
         <button
           type="button"
@@ -556,6 +645,85 @@ async function remove() {
 .price {
   font-weight: 700;
   color: var(--primary-ink);
+}
+.star-btn {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  flex: none;
+  border-radius: 50%;
+  color: var(--sand-3);
+  transition:
+    color 160ms,
+    transform 160ms var(--ease-spring);
+}
+.star-btn:hover {
+  color: var(--primary);
+}
+.star-btn.on {
+  color: var(--primary);
+}
+.star-btn.on :deep(svg path) {
+  fill: currentColor;
+}
+.star-btn:active {
+  transform: scale(0.88);
+}
+.star-n {
+  position: absolute;
+  right: 2px;
+  bottom: 4px;
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--primary-ink);
+  font-size: 0.68rem;
+  font-weight: 700;
+  line-height: 16px;
+  box-shadow: 0 0 0 1px var(--line);
+}
+.feat {
+  margin-bottom: 12px;
+  padding: 12px 14px;
+}
+.feat-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+}
+.feat-star {
+  color: var(--primary);
+}
+.feat-star :deep(path) {
+  fill: currentColor;
+}
+.feat-n {
+  margin-left: auto;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.feat-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 10px 0 0;
+}
+.feat-chip {
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--sand-1);
+  font-size: 0.85rem;
+}
+.feat-chip .num {
+  color: var(--primary-ink);
+  font-weight: 700;
+}
+.feat-hint {
+  margin: 8px 0 0;
 }
 .item.off .main {
   opacity: 0.5;

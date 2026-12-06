@@ -29,6 +29,11 @@ const soldOut = computed(() => left.value <= 0)
         </button>
       </Transition>
 
+      <span v-if="product.featured_rank" class="hot" title="人氣商品">
+        <AppIcon name="star" :size="14" />
+        <span>人氣</span>
+      </span>
+
       <span v-if="soldOut" class="flag out">已售完</span>
       <span v-else-if="product.stock_limit != null && left <= 5" class="flag low num">剩 {{ left }} 份</span>
     </div>
@@ -93,6 +98,25 @@ const soldOut = computed(() => left.value <= 0)
   font-size: 0.78rem;
   font-weight: 700;
   letter-spacing: 0.04em;
+}
+.hot {
+  position: absolute;
+  left: 8px;
+  top: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px 9px 3px 7px;
+  border-radius: var(--radius-pill);
+  color: #fff;
+  background: var(--grad-primary);
+  box-shadow: 0 2px 6px -2px rgba(140, 70, 40, 0.5);
+  font-size: 0.76rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+.hot :deep(svg path) {
+  fill: currentColor;
 }
 .flag.low {
   color: var(--primary-ink);
