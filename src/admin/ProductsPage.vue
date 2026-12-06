@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useAdminStore, stockOf } from '../stores/admin'
 import { saveProduct, deleteProduct, fetchCategories, saveCategory, deleteCategory, saveFeatured } from '../services/api'
 import { MEDIA } from '../config/media'
@@ -12,9 +12,15 @@ import ImageUpload from './components/ImageUpload.vue'
 const store = useAdminStore()
 const { toast } = useToast()
 
-const filter = ref('all')
+// 預設只列出上架中的商品（下架商品的圖片不用先載入）；切到「全部」或「已下架」才顯示
+const filter = ref('on')
+// 剛在這個篩選下切換上架狀態的商品先留在列表，避免一按就消失
+const keep = ref(new Set())
+watch(filter, () => (keep.value = new Set()))
 const shown = computed(() =>
-  store.products.filter((p) => filter.value === 'all' || (filter.value === 'on' ? p.is_active : !p.is_active)),
+  store.products.filter(
+    (p) => filter.value === 'all' || keep.value.has(p.id) || (filter.value === 'on' ? p.is_active : !p.is_active),
+  ),
 )
 const counts = computed(() => ({
   all: store.products.length,
@@ -292,6 +298,7 @@ async function toggleStar(p) {
 }
 
 async function toggle(p) {
+  keep.value = new Set(keep.value).add(p.id)
   const prev = p.is_active
   p.is_active = !prev
   try {
