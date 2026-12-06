@@ -110,6 +110,10 @@ function clearSearch() {
 const showIntro = computed(() => !!site.community?.show_intro)
 const showLookup = computed(() => !!site.community?.enable_lookup)
 const panel = ref('') // '' | 'intro' | 'lookup'
+const idPrefix = computed(() => {
+  const p = (site.community?.slug || '').replace(/[^a-zA-Z0-9]/g, '').slice(0, 2).toLowerCase()
+  return p.length < 2 ? 'ff' : p
+})
 const lookupKeyLabel = computed(() => (['delivery', 'office'].includes(site.community?.order_form) ? '訂購人姓名' : '戶別'))
 const lk = reactive({ id: '', key: '', busy: false, error: '', result: null })
 function openPanel(p) {
@@ -294,7 +298,7 @@ watch(
           <h2 id="lookup-title" class="serif">訂單查詢</h2>
           <form class="lookup-form" novalidate @submit.prevent="doLookup">
             <label for="lk-id" class="lk-label">訂單編號</label>
-            <input id="lk-id" v-model="lk.id" class="lk-input num" placeholder="例 FF00012" autocapitalize="characters" autocomplete="off" />
+            <input id="lk-id" v-model="lk.id" class="lk-input num" :placeholder="`例 ${idPrefix}001123`" autocapitalize="none" autocomplete="off" />
             <label for="lk-key" class="lk-label">{{ lookupKeyLabel }}</label>
             <input id="lk-key" v-model="lk.key" class="lk-input" :placeholder="lookupKeyLabel === '戶別' ? '例 A棟 8F-2' : '下單時填的姓名'" autocomplete="off" />
             <p v-if="lk.error" class="lk-error" role="alert">{{ lk.error }}</p>

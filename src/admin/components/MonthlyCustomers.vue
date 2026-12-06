@@ -149,6 +149,47 @@ const md = (iso) => {
   const d = new Date(iso)
   return `${d.getMonth() + 1}/${d.getDate()}`
 }
+// 下載 CSV 對帳單（Excel 可直接開啟）：表頭資訊＋當月銷貨明細（每項商品一列）＋應收帳款。免開發票，不含稅額
+const ymd = (iso) => new Date(iso).toLocaleDateString('sv-SE').replaceAll('-', '/')
+function csvCell(v) {
+  let t = String(v ?? '')
+  // 客人輸入的文字開頭是 = + - @ 時，Excel 會當成公式，前面加 ' 避免
+  if (/^[=+\-@]/.test(t)) t = "'" + t
+  return /[",\n]/.test(t) ? `"${t.replaceAll('"', '""')}"` : t
+}
+// 電話等開頭是 0 的數字，Excel 會吃掉 0，用 ="..." 保留成文字
+const csvText = (v) => ({ raw: v ? `="${String(v).replaceAll('"', '')}"` : '' })
+function downloadCsv(r) {
+  const [y, m] = month.value.split('-').map(Number)
+  const ymCode = `${y}${String(m).padStart(2, '0')}`
+  const closeDay = `${y}/${String(m).padStart(2, '0')}/${new Date(y, m, 0).getDate()}`
+  const rows = [
+    ['月結對帳單編號', `${ymCode}-${r.match_key}`, '對帳月份', csvText(ymCode), '結帳日', closeDay],
+    ['客戶名稱', r.match_key, '聯絡電話', csvText(r.phone), '公司或部門', r.company],
+    ['社區', community.value.name, '', '', '', ''],
+    [],
+    ['當月銷貨明細'],
+    ['訂單編號', '日期', '產品敘述', '數量', '單價', '金額', '付款狀態'],
+  ]
+  for (const o of r.orders) {
+    const st = o.payment_status === 'paid' ? '已付' : '未結'
+    for (const i of o.items) rows.push([o.id, ymd(o.created_at), i.name, i.qty, i.price, i.price * i.qty, st])
+    if (o.shipping_fee) rows.push([o.id, ymd(o.created_at), '運費', 1, o.shipping_fee, o.shipping_fee, st])
+  }
+  rows.push([], ['', '', '', '', '合計', r.unpaid + r.paid], ['', '', '', '', '已付', r.paid], ['', '', '', '', '應收帳款', r.unpaid])
+  const text = rows.map((row) => row.map((v) => (v && typeof v === 'object' ? v.raw : csvCell(v))).join(',')).join('\r\n')
+  // 開頭加 BOM，Excel 才會用 UTF-8 正確顯示中文
+  const blob = new Blob(['\ufeff' + text], { type: 'text/csv;charset=utf-8' })
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(blob)
+  a.download = `月結對帳單_${ymCode}_${r.match_key}.csv`
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+  toast('已下載對帳單 CSV')
+}
+
 async function copyStatement(r) {
   const who = `${r.match_key}${r.company ? `（${r.company}）` : ''}`
   const lines = [
@@ -236,6 +277,7 @@ async function copyStatement(r) {
               <p class="m-sum num">已付 {{ money(r.paid) }}　未結 <strong :class="{ due: r.unpaid > 0 }">{{ money(r.unpaid) }}</strong></p>
               <div class="m-actions">
                 <button type="button" class="btn soft" :disabled="!r.count" @click="copyStatement(r)"><AppIcon name="copy" :size="16" /> 複製對帳單</button>
+                <button type="button" class="btn soft" :disabled="!r.count" @click="downloadCsv(r)"><AppIcon name="upload" :size="16" class="dl" /> 下載 CSV</button>
                 <button type="button" class="btn primary" :disabled="!r.unpaid" @click="settle = r"><AppIcon name="check" :size="16" /> 標記已結清</button>
                 <button type="button" class="btn ghost" @click="openEdit(r)">編輯資料</button>
               </div>
@@ -413,6 +455,9 @@ li.open > .row {
   flex-wrap: wrap;
   gap: 8px;
   justify-content: flex-end;
+}
+.dl {
+  rotate: 180deg;
 }
 .foot {
   margin-top: 10px;

@@ -373,6 +373,19 @@ function demoStock(d, communityId, productId) {
   return { p, cp, price: cp?.price ?? p?.price, left: limit == null ? Infinity : limit - (cp?.sold || 0) }
 }
 
+// 訂單編號：社區代號前兩碼＋台灣時間當天第幾筆（3 碼）＋隨機 3 碼，例如 dr001123（與資料庫相同）
+function demoOrderId(d, c) {
+  let pfx = c.slug.replace(/[^a-zA-Z0-9]/g, '').slice(0, 2).toLowerCase()
+  if (pfx.length < 2) pfx = 'ff'
+  const tw = (t) => new Date(t).toLocaleDateString('sv-SE', { timeZone: 'Asia/Taipei' })
+  const today = tw(Date.now())
+  const seq = String(d.orders.filter((o) => o.community_id === c.id && tw(o.created_at) === today).length + 1).padStart(3, '0')
+  for (;;) {
+    const id = pfx + seq + String(Math.floor(Math.random() * 1000)).padStart(3, '0')
+    if (!d.orders.some((o) => o.id.toUpperCase() === id.toUpperCase())) return id
+  }
+}
+
 // order: { community_slug, delivery_date, payment_method, note, items: [{ product_id, qty }],
 //   社區取貨：unit（customer_name 選填）；辦公室：customer_name（訂購人）、deliver_by（幾點前送達，選填）；
 //   宅配：buyer_*、has_recipient、recipient_* }
@@ -418,7 +431,7 @@ export async function submitOrder(order) {
       ? shippingFee(c, order.has_recipient ? order.recipient_city : order.buyer_city, order.has_recipient ? order.recipient_district : order.buyer_district) || 0
       : 0
     const total = subtotal + fee
-    const id = 'FF' + String(d.orders.length + 1).padStart(5, '0')
+    const id = demoOrderId(d, c)
     const isLinePay = order.payment_method === 'linepay'
     const payment_token = isLinePay ? crypto.randomUUID() : null
     const payment_label = normalizePayments(c.payment_methods)[order.payment_method]?.label || order.payment_method
@@ -683,7 +696,7 @@ export async function lookupOrder(slug, orderId, identifier) {
     const d = db()
     const c = d.communities.find((x) => x.slug === slug && x.is_active && x.enable_lookup)
     const id = String(orderId || '').replace(/\s/g, '').toUpperCase()
-    const o = c && d.orders.find((x) => x.id === id && x.community_id === c.id && x.status !== 'awaiting_payment')
+    const o = c && d.orders.find((x) => x.id.toUpperCase() === id && x.community_id === c.id && x.status !== 'awaiting_payment')
     if (!o || !norm(identifier)) return null
     const target = o.buyer_name != null || c.order_form === 'delivery' ? o.buyer_name : o.unit ? o.unit : o.customer_name
     if (norm(target) !== norm(identifier)) return null
