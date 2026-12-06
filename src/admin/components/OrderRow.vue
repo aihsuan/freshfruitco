@@ -3,6 +3,7 @@
 import { computed, ref } from 'vue'
 import { useAdminStore, STATUS, stockOf } from '../../stores/admin'
 import { paymentLabel, PAYMENT_STATUS } from '../../utils/payments'
+import { fullAddress } from '../../data/twDistricts'
 import { updateOrderPayment, adminCancelOrder, adminUpdateOrderItems } from '../../services/api'
 import BottomSheet from './BottomSheet.vue'
 import QtyStepper from '../../components/QtyStepper.vue'
@@ -181,11 +182,11 @@ async function advance() {
           <div><dt>訂單編號</dt><dd class="num">{{ order.id }}</dd></div>
           <template v-if="order.buyer_name">
             <div><dt>訂購人</dt><dd>{{ order.buyer_name }}　<a class="num tel" :href="`tel:${order.buyer_phone}`">{{ order.buyer_phone }}</a></dd></div>
-            <div v-if="!order.has_recipient"><dt>寄送地址</dt><dd>{{ order.buyer_city }}{{ order.buyer_district }}{{ order.buyer_address }}</dd></div>
+            <div v-if="!order.has_recipient"><dt>寄送地址</dt><dd>{{ fullAddress(order.buyer_city, order.buyer_district, order.buyer_address) }}</dd></div>
             <template v-else>
-              <div><dt>訂購人地址</dt><dd>{{ order.buyer_city }}{{ order.buyer_district }}{{ order.buyer_address }}</dd></div>
+              <div><dt>訂購人地址</dt><dd>{{ fullAddress(order.buyer_city, order.buyer_district, order.buyer_address) }}</dd></div>
               <div><dt>收件人</dt><dd>{{ order.recipient_name }}　<a class="num tel" :href="`tel:${order.recipient_phone}`">{{ order.recipient_phone }}</a></dd></div>
-              <div><dt>寄送地址</dt><dd>{{ order.recipient_city }}{{ order.recipient_district }}{{ order.recipient_address }}</dd></div>
+              <div><dt>寄送地址</dt><dd>{{ fullAddress(order.recipient_city, order.recipient_district, order.recipient_address) }}</dd></div>
             </template>
             <div><dt>社區</dt><dd>{{ order.community }}</dd></div>
           </template>

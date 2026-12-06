@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { useAdminStore, productTotals, sumQty, sumTotal } from '../stores/admin'
 import { isoDate } from '../data/demoDb'
+import { fullAddress } from '../data/twDistricts'
 import { useToast } from './useToast'
 import AppIcon from '../components/AppIcon.vue'
 import OrderRow from './components/OrderRow.vue'
@@ -78,8 +79,8 @@ async function copyList() {
       const items = o.items.map((i) => `${i.name}×${i.qty}`).join('、')
       if (o.buyer_name) {
         const r = o.has_recipient
-          ? `${o.recipient_name} ${o.recipient_phone} ${o.recipient_city}${o.recipient_district}${o.recipient_address}`
-          : `${o.buyer_name} ${o.buyer_phone} ${o.buyer_city}${o.buyer_district}${o.buyer_address}`
+          ? `${o.recipient_name} ${o.recipient_phone} ${fullAddress(o.recipient_city, o.recipient_district, o.recipient_address)}`
+          : `${o.buyer_name} ${o.buyer_phone} ${fullAddress(o.buyer_city, o.buyer_district, o.buyer_address)}`
         return `${r}：${items}${o.note ? `（備註：${o.note}）` : ''}`
       }
       return `${o.unit}${o.customer_name ? ' ' + o.customer_name : ''}：${items}${o.note ? `（備註：${o.note}）` : ''}`

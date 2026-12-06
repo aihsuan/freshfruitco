@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { money } from '../utils/format'
 import AppIcon from '../components/AppIcon.vue'
 import { paymentLabel } from '../utils/payments'
+import { fullAddress } from '../data/twDistricts'
 import { loadLastOrder, saveLastOrder, loadPendingPay, clearPendingPay } from '../utils/lastOrder'
 import { confirmLinePay, cancelPendingPayment } from '../services/api'
 import { useCartStore } from '../stores/cart'
@@ -95,10 +96,10 @@ const lead = computed(() => {
           <div><dt>訂單編號</dt><dd class="num">{{ order.id }}</dd></div>
           <template v-if="order.buyer_name">
             <div><dt>訂購人</dt><dd>{{ order.buyer_name }}　<span class="num">{{ order.buyer_phone }}</span></dd></div>
-            <div v-if="!order.has_recipient"><dt>寄送地址</dt><dd>{{ order.buyer_city }}{{ order.buyer_district }}{{ order.buyer_address }}</dd></div>
+            <div v-if="!order.has_recipient"><dt>寄送地址</dt><dd>{{ fullAddress(order.buyer_city, order.buyer_district, order.buyer_address) }}</dd></div>
             <template v-else>
               <div><dt>收件人</dt><dd>{{ order.recipient_name }}　<span class="num">{{ order.recipient_phone }}</span></dd></div>
-              <div><dt>寄送地址</dt><dd>{{ order.recipient_city }}{{ order.recipient_district }}{{ order.recipient_address }}</dd></div>
+              <div><dt>寄送地址</dt><dd>{{ fullAddress(order.recipient_city, order.recipient_district, order.recipient_address) }}</dd></div>
             </template>
           </template>
           <template v-else>

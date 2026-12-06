@@ -10,7 +10,7 @@ import { FEATURES } from '../config/features'
 import { submitOrder, startLinePay, cancelPendingPayment } from '../services/api'
 import { saveLastOrder, savePendingPay } from '../utils/lastOrder'
 import { shippingFee, validPhone, openDateRange, freeZoneText } from '../utils/shipping'
-import { TW_CITIES, TW_DISTRICTS } from '../data/twDistricts'
+import { TW_CITIES, TW_DISTRICTS, zipOf } from '../data/twDistricts'
 import { money } from '../utils/format'
 import PageHeader from '../components/PageHeader.vue'
 import AppIcon from '../components/AppIcon.vue'
@@ -330,7 +330,7 @@ async function submit() {
                 <div class="select-wrap">
                   <label :for="`f-${blk.key}-city`" class="sr-only">縣市</label>
                   <select :id="`f-${blk.key}-city`" v-model="form[`${blk.key}_city`]" class="input" :class="{ placeholder: !form[`${blk.key}_city`], invalid: errors[`${blk.key}_address`] && !form[`${blk.key}_city`] }">
-                    <option value="" disabled>縣市</option>
+                    <option value="" disabled>請選擇縣市</option>
                     <option v-for="c in TW_CITIES" :key="c" :value="c">{{ c }}</option>
                   </select>
                   <AppIcon name="chevron-down" class="select-icon" />
@@ -338,12 +338,13 @@ async function submit() {
                 <div class="select-wrap">
                   <label :for="`f-${blk.key}-district`" class="sr-only">鄉鎮市區</label>
                   <select :id="`f-${blk.key}-district`" v-model="form[`${blk.key}_district`]" class="input" :class="{ placeholder: !form[`${blk.key}_district`], invalid: errors[`${blk.key}_address`] && form[`${blk.key}_city`] && !form[`${blk.key}_district`] }" :disabled="!form[`${blk.key}_city`]">
-                    <option value="" disabled>鄉鎮市區</option>
+                    <option value="" disabled>請選擇區域</option>
                     <option v-for="d in districtsOf(blk.key)" :key="d" :value="d">{{ d }}</option>
                   </select>
                   <AppIcon name="chevron-down" class="select-icon" />
                 </div>
               </div>
+              <p v-if="zipOf(form[`${blk.key}_city`], form[`${blk.key}_district`])" class="zip num">郵遞區號 {{ zipOf(form[`${blk.key}_city`], form[`${blk.key}_district`]) }}</p>
               <label :for="`f-${blk.key}-address`" class="sr-only">詳細地址</label>
               <input :id="`f-${blk.key}-address`" v-model="form[`${blk.key}_address`]" class="input addr-detail" :class="{ invalid: errors[`${blk.key}_address`] && !form[`${blk.key}_address`].trim() }" placeholder="路名、巷弄、門牌、樓層" maxlength="120" />
               <p :id="`e-${blk.key}-address`" class="error" role="alert">{{ errors[`${blk.key}_address`] }}</p>
@@ -427,6 +428,11 @@ async function submit() {
 }
 .addr-detail {
   margin-top: 10px;
+}
+.zip {
+  margin: 6px 2px 0;
+  font-size: 0.82rem;
+  color: var(--muted);
 }
 .check-row {
   display: flex;
