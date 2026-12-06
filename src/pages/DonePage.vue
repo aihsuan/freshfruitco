@@ -93,8 +93,18 @@ const lead = computed(() => {
       <section v-if="order && state === 'done'" class="receipt" aria-label="訂單摘要">
         <dl>
           <div><dt>訂單編號</dt><dd class="num">{{ order.id }}</dd></div>
-          <div><dt>社區 / 戶別</dt><dd>{{ order.community }} {{ order.unit }}</dd></div>
-          <div v-if="order.customer_name"><dt>訂購人</dt><dd>{{ order.customer_name }}</dd></div>
+          <template v-if="order.buyer_name">
+            <div><dt>訂購人</dt><dd>{{ order.buyer_name }}　<span class="num">{{ order.buyer_phone }}</span></dd></div>
+            <div v-if="!order.has_recipient"><dt>寄送地址</dt><dd>{{ order.buyer_city }}{{ order.buyer_district }}{{ order.buyer_address }}</dd></div>
+            <template v-else>
+              <div><dt>收件人</dt><dd>{{ order.recipient_name }}　<span class="num">{{ order.recipient_phone }}</span></dd></div>
+              <div><dt>寄送地址</dt><dd>{{ order.recipient_city }}{{ order.recipient_district }}{{ order.recipient_address }}</dd></div>
+            </template>
+          </template>
+          <template v-else>
+            <div><dt>社區 / 戶別</dt><dd>{{ order.community }} {{ order.unit }}</dd></div>
+            <div v-if="order.customer_name"><dt>訂購人</dt><dd>{{ order.customer_name }}</dd></div>
+          </template>
           <div><dt>出貨日期</dt><dd class="num">{{ order.date_label || order.delivery_date }}</dd></div>
           <div><dt>付款方式</dt><dd>{{ paymentLabel(order) }}</dd></div>
           <div>
@@ -109,6 +119,10 @@ const lead = computed(() => {
             <span class="num">{{ money(i.price * i.qty) }}</span>
           </li>
         </ul>
+        <p v-if="order.shipping_fee != null && order.buyer_name" class="fee-line num">
+          <span>運費</span><span>{{ order.shipping_fee ? money(order.shipping_fee) : '免運' }}</span>
+        </p>
+        <p v-if="order.note" class="note-line"><span>備註</span><span>{{ order.note }}</span></p>
         <p class="grand">
           <span>總計</span><strong class="num">{{ money(order.total) }}</strong>
         </p>
@@ -211,6 +225,19 @@ dd {
   font-family: var(--font-serif);
   font-size: 1.4rem;
   color: var(--primary-deep);
+}
+.fee-line,
+.note-line {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  margin: 8px 0 0;
+  color: var(--ink-soft);
+  font-size: 0.92rem;
+}
+.note-line span:last-child {
+  text-align: right;
+  white-space: pre-wrap;
 }
 .dock {
   display: grid;

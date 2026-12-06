@@ -161,7 +161,7 @@ watch(
 
       <p v-if="closed" class="closed" role="status">
         <AppIcon name="clock" :size="20" />
-        <span>{{ site.orderState === 'before' ? '團購尚未開放，敬請期待' : '本期團購已截止，下期再見' }}</span>
+        <span>{{ { paused: '本期團購尚未開放，敬請期待', before: '團購尚未開放，敬請期待', after: '本期團購已截止，下期再見' }[site.orderState] }}</span>
       </p>
 
       <BannerCarousel v-if="banners.length && !keyword" :banners="banners" class="banner" />

@@ -7,6 +7,7 @@ import { normalizePayments, PAYMENT_DEFAULTS } from '../utils/payments'
 import { useAdminStore } from '../stores/admin'
 import { useToast } from './useToast'
 import AppIcon from '../components/AppIcon.vue'
+import { TW_CITIES, TW_DISTRICTS } from '../data/twDistricts'
 import BottomSheet from './components/BottomSheet.vue'
 import ImageUpload from './components/ImageUpload.vue'
 
@@ -26,6 +27,13 @@ const blank = () => ({
   order_close_at: '',
   delivery_dates: [],
   payment_methods: normalizePayments(),
+  is_paused: false,
+  order_form: 'unit',
+  date_mode: 'fixed',
+  open_date_from: 1,
+  open_date_to: 10,
+  shipping_fee: 200,
+  free_zones: { 臺中市: ['大里區', '霧峰區', '烏日區', '太平區', '南屯區', '西屯區', '西區', '中區', '東區', '北區', '南區', '北屯區'] },
 })
 
 // 目前選的社區的設定（表單）
@@ -61,6 +69,7 @@ async function copyUrl(slug) {
 
 // 目前下單狀態
 const orderState = computed(() => {
+  if (settings.is_paused) return { label: '暫停中', tone: 'warn' }
   const now = new Date()
   const open = settings.order_open_at && new Date(settings.order_open_at)
   const close = settings.order_close_at && new Date(settings.order_close_at)
@@ -104,7 +113,15 @@ function validate() {
   if (se) errors.slug = se
   if (!settings.order_open_at || !settings.order_close_at) errors.window = '請設定開放與截止時間'
   else if (settings.order_close_at <= settings.order_open_at) errors.window = '截止時間要晚於開放時間'
-  if (!settings.delivery_dates.some((d) => d >= today)) errors.dates = '至少要有一個今天以後的出貨日期'
+  if (settings.date_mode === 'fixed' && !settings.delivery_dates.some((d) => d >= today))
+    errors.dates = '至少要有一個今天以後的出貨日期'
+  if (settings.date_mode === 'open') {
+    const a = Number(settings.open_date_from)
+    const b = Number(settings.open_date_to)
+    if (!Number.isInteger(a) || !Number.isInteger(b) || a < 0 || b > 120 || b < a) errors.openRange = '請設定正確的天數範圍（例如 1～10 天）'
+  }
+  if (settings.order_form === 'delivery' && (!Number.isInteger(Number(settings.shipping_fee)) || Number(settings.shipping_fee) < 0))
+    errors.fee = '請輸入宅配費（整數，可以是 0）'
   const pm = settings.payment_methods
   if (!PAYMENT_DEFAULTS.some((d) => pm[d.id].enabled)) errors.payment = '至少開啟一種付款方式'
   for (const d of PAYMENT_DEFAULTS) if (pm[d.id].enabled && !pm[d.id].label.trim()) errors['pay_' + d.id] = '請輸入付款方式名稱'
@@ -124,7 +141,13 @@ async function save() {
   try {
     const pm = {}
     for (const d of PAYMENT_DEFAULTS) pm[d.id] = { ...settings.payment_methods[d.id], label: settings.payment_methods[d.id].label.trim() }
-    const saved = await saveCommunity({ ...clone(settings), payment_methods: pm })
+    const saved = await saveCommunity({
+      ...clone(settings),
+      payment_methods: pm,
+      shipping_fee: Number(settings.shipping_fee),
+      open_date_from: Number(settings.open_date_from),
+      open_date_to: Number(settings.open_date_to),
+    })
     const i = store.communities.findIndex((c) => c.id === saved.id)
     if (i >= 0) store.communities[i] = saved
     dirty.value = false
@@ -134,6 +157,29 @@ async function save() {
   } finally {
     saving.value = false
   }
+}
+
+/* ---------- 免運地區（縣市＋區） ---------- */
+const zoneCity = ref('臺中市')
+const zoneDistricts = computed(() => TW_DISTRICTS[zoneCity.value] || [])
+const zoneList = computed(() =>
+  Object.entries(settings.free_zones || {}).flatMap(([c, list]) => (list || []).map((d) => ({ city: c, district: d }))),
+)
+const isFree = (c, d) => (settings.free_zones?.[c] || []).includes(d)
+function toggleZone(c, d) {
+  const zones = clone(settings.free_zones || {})
+  const list = zones[c] || []
+  zones[c] = list.includes(d) ? list.filter((x) => x !== d) : [...list, d]
+  if (!zones[c].length) delete zones[c]
+  settings.free_zones = zones
+  touch()
+}
+function setCityAll(on) {
+  const zones = clone(settings.free_zones || {})
+  if (on) zones[zoneCity.value] = [...zoneDistricts.value]
+  else delete zones[zoneCity.value]
+  settings.free_zones = zones
+  touch()
 }
 
 /* ---------- 新增社區 ---------- */
@@ -165,6 +211,12 @@ async function createCommunity() {
           order_close_at: src.order_close_at,
           delivery_dates: [...(src.delivery_dates || [])],
           payment_methods: clone(src.payment_methods),
+          order_form: src.order_form,
+          date_mode: src.date_mode,
+          open_date_from: src.open_date_from,
+          open_date_to: src.open_date_to,
+          shipping_fee: src.shipping_fee,
+          free_zones: clone(src.free_zones || {}),
         }
       : { ...blank(), id: undefined }
     const saved = await saveCommunity({
@@ -282,6 +334,13 @@ async function removeBanner(b) {
         <h3>開放下單時間</h3>
         <span class="chip" :class="orderState.tone">{{ orderState.label }}</span>
       </div>
+      <div class="pause-row" :class="{ on: settings.is_paused }">
+        <span>
+          <strong>未開放團購</strong>
+          <small>打開後不論時間都不能下單；前台照常顯示商品，但不能加入購物車。</small>
+        </span>
+        <button type="button" role="switch" class="switch" :aria-checked="settings.is_paused" aria-label="未開放團購" @click="(settings.is_paused = !settings.is_paused), touch()" />
+      </div>
       <div class="two">
         <div class="field">
           <label for="s-open">開始</label>
@@ -296,9 +355,89 @@ async function removeBanner(b) {
       <p class="hint">時間外前台會顯示「目前未開放下單」，無法加入購物車。</p>
     </div>
 
+    <!-- 訂購資訊格式 -->
+    <div class="panel card">
+      <h3>訂購資訊格式</h3>
+      <div class="radio-cards" role="radiogroup" aria-label="訂購資訊格式">
+        <label class="radio-card" :class="{ on: settings.order_form === 'unit' }">
+          <input v-model="settings.order_form" type="radio" value="unit" class="sr-only" @change="touch" />
+          <strong>社區取貨</strong>
+          <small>填戶別，送到社區統一取貨（例如 lufu）</small>
+        </label>
+        <label class="radio-card" :class="{ on: settings.order_form === 'delivery' }">
+          <input v-model="settings.order_form" type="radio" value="delivery" class="sr-only" @change="touch" />
+          <strong>宅配到府</strong>
+          <small>填訂購人姓名、電話、地址，可填不同收件人；依地址計算運費</small>
+        </label>
+      </div>
+      <p class="hint">兩種格式都有選填的「備註」欄。</p>
+
+      <template v-if="settings.order_form === 'delivery'">
+        <div class="field fee-field">
+          <label for="s-fee">宅配費（免運地區以外）</label>
+          <div class="fee-input">
+            <span>NT$</span>
+            <input id="s-fee" v-model="settings.shipping_fee" class="input num" :class="{ invalid: errors.fee }" type="number" inputmode="numeric" min="0" step="1" @input="touch" />
+          </div>
+          <p v-if="errors.fee" class="error" role="alert">{{ errors.fee }}</p>
+        </div>
+        <div class="field flush">
+          <span class="label">免運地區</span>
+          <ul v-if="zoneList.length" class="zone-chips">
+            <li v-for="z in zoneList" :key="z.city + z.district" class="date-chip">
+              <span>{{ z.city }}{{ z.district }}</span>
+              <button type="button" :aria-label="`移除 ${z.city}${z.district}`" @click="toggleZone(z.city, z.district)"><AppIcon name="x" :size="16" /></button>
+            </li>
+          </ul>
+          <p v-else class="hint">目前沒有免運地區，所有地址都收宅配費。</p>
+          <div class="zone-pick">
+            <label for="s-zone-city" class="sr-only">選擇縣市</label>
+            <select id="s-zone-city" v-model="zoneCity" class="input">
+              <option v-for="c in TW_CITIES" :key="c" :value="c">{{ c }}</option>
+            </select>
+            <button type="button" class="btn ghost small" @click="setCityAll(true)">整個縣市免運</button>
+            <button type="button" class="btn ghost small" @click="setCityAll(false)">清除這個縣市</button>
+          </div>
+          <div class="zone-grid">
+            <label v-for="d in zoneDistricts" :key="d" class="zone-opt" :class="{ on: isFree(zoneCity, d) }">
+              <input type="checkbox" :checked="isFree(zoneCity, d)" @change="toggleZone(zoneCity, d)" />
+              <span>{{ d }}</span>
+            </label>
+          </div>
+          <p class="hint">依收件地址的縣市＋區判斷是否免運。</p>
+        </div>
+      </template>
+    </div>
+
     <!-- 出貨日期 -->
     <div class="panel card">
       <h3>出貨日期</h3>
+      <div class="radio-cards date-mode" role="radiogroup" aria-label="出貨日期方式">
+        <label class="radio-card" :class="{ on: settings.date_mode === 'fixed' }">
+          <input v-model="settings.date_mode" type="radio" value="fixed" class="sr-only" @change="touch" />
+          <strong>限定日期</strong>
+          <small>客人從下面設定的日期選</small>
+        </label>
+        <label class="radio-card" :class="{ on: settings.date_mode === 'open' }">
+          <input v-model="settings.date_mode" type="radio" value="open" class="sr-only" @change="touch" />
+          <strong>不限日期</strong>
+          <small>客人在日曆上自己選</small>
+        </label>
+      </div>
+      <div v-if="settings.date_mode === 'open'" class="field flush open-range">
+        <span class="label">可選範圍</span>
+        <div class="range-row">
+          <input v-model="settings.open_date_from" class="input num" type="number" min="0" max="60" aria-label="最早幾天後" @input="touch" />
+          <span>天後 ～</span>
+          <input v-model="settings.open_date_to" class="input num" type="number" min="0" max="120" aria-label="最晚幾天內" @input="touch" />
+          <span>天內</span>
+        </div>
+        <p v-if="errors.openRange" class="error" role="alert">{{ errors.openRange }}</p>
+        <p v-else class="hint">例如 1～10：客人可以選明天到 10 天後的任何一天。</p>
+      </div>
+    </div>
+    <div v-if="settings.date_mode === 'fixed'" class="panel card">
+      <h3>可選的出貨日期</h3>
       <ul class="dates">
         <li v-for="d in settings.delivery_dates" :key="d" class="date-chip" :class="{ past: d < today }">
           <span class="num">{{ fmtDate(d) }}</span>
@@ -465,6 +604,130 @@ async function removeBanner(b) {
 }
 .pick-hint {
   margin: 0;
+}
+.pause-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  margin: 0 0 14px;
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  border: 1px solid var(--line);
+}
+.pause-row.on {
+  background: var(--warn-bg);
+  border-color: transparent;
+}
+.pause-row span {
+  display: grid;
+  gap: 2px;
+}
+.pause-row small {
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+.radio-cards {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+.radio-card {
+  display: grid;
+  gap: 4px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  cursor: pointer;
+  transition:
+    border-color 160ms,
+    box-shadow 160ms;
+}
+.radio-card small {
+  color: var(--muted);
+  font-size: 0.8rem;
+  line-height: 1.4;
+}
+.radio-card.on {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 1px var(--primary);
+  background: rgba(228, 213, 192, 0.35);
+}
+.radio-card:has(input:focus-visible) {
+  outline: 3px solid rgba(166, 95, 70, 0.5);
+  outline-offset: 2px;
+}
+.date-mode {
+  margin-bottom: 4px;
+}
+.open-range {
+  margin-top: 10px;
+}
+.range-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.range-row .input {
+  width: 76px;
+}
+.fee-field {
+  margin-top: 12px;
+}
+.fee-input {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.fee-input .input {
+  max-width: 140px;
+}
+.zone-chips {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 10px;
+  padding: 0;
+}
+.zone-pick {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.zone-pick .input {
+  width: auto;
+  min-width: 120px;
+}
+.zone-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.zone-opt {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  font-size: 0.88rem;
+  cursor: pointer;
+}
+.zone-opt.on {
+  border-color: var(--sand-3);
+  background: var(--sand-2);
+  font-weight: 700;
+}
+.zone-opt input {
+  accent-color: var(--primary);
 }
 .comm-list {
   list-style: none;

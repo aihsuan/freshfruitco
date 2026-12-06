@@ -24,10 +24,19 @@ const byCustomer = computed(() => {
   const map = new Map()
   for (const o of store.scopedOrders) {
     const k = customerKey(o)
-    if (!map.has(k)) map.set(k, { key: k, unit: o.unit, community: o.community, nameSet: new Set(), orders: [] })
+    // 宅配客戶以姓名＋電話顯示；社區取貨以戶別顯示
+    if (!map.has(k))
+      map.set(k, {
+        key: k,
+        unit: o.buyer_phone ? o.buyer_name : o.unit,
+        phone: o.buyer_phone || '',
+        community: o.community,
+        nameSet: new Set(),
+        orders: [],
+      })
     const c = map.get(k)
     c.orders.push(o)
-    if (o.customer_name) c.nameSet.add(o.customer_name)
+    if (o.customer_name && !o.buyer_phone) c.nameSet.add(o.customer_name)
   }
   // 這一戶用過的姓名（有留才會有）
   for (const c of map.values()) c.names = [...c.nameSet].join('、')
@@ -45,7 +54,7 @@ const list = computed(() => {
       const mo = c.orders.filter((o) => monthOf(o) === month.value)
       return { ...c, monthOrders: mo, count: mo.length, amount: sumTotal(mo) }
     })
-    .filter((c) => (q ? norm(c.unit + c.names).includes(q) : c.count > 0))
+    .filter((c) => (q ? norm(c.unit + c.names + c.phone).includes(q) : c.count > 0))
     .sort((a, b) => b.amount - a.amount)
 })
 
@@ -89,7 +98,7 @@ async function pick(c) {
       <div class="search">
         <AppIcon name="search" :size="18" class="s-icon" />
         <label for="cq" class="sr-only">搜尋客戶</label>
-        <input id="cq" v-model="keyword" class="input" type="search" placeholder="搜尋戶別" />
+        <input id="cq" v-model="keyword" class="input" type="search" placeholder="搜尋戶別、姓名或電話" />
       </div>
       <label for="cm" class="sr-only">月份</label>
       <select id="cm" v-model="month" class="input month">
@@ -99,13 +108,14 @@ async function pick(c) {
 
     <div class="panel">
       <div class="thead" aria-hidden="true">
-        <span>戶別</span><span class="r">訂購次數</span><span class="r">消費金額</span>
+        <span>客戶</span><span class="r">訂購次數</span><span class="r">消費金額</span>
       </div>
       <ul v-if="list.length" class="rows">
         <li v-for="c in list" :key="c.key">
           <button type="button" class="row" :class="{ on: c.key === selectedKey }" :aria-expanded="c.key === selectedKey" @click="pick(c)">
             <span class="who">
               <strong>{{ c.unit }}</strong>
+              <small v-if="c.phone" class="num">{{ c.phone }}</small>
               <small v-if="c.names">{{ c.names }}</small>
             </span>
             <span class="r num">{{ c.count }} 次</span>
@@ -121,7 +131,7 @@ async function pick(c) {
         <header class="d-head">
           <span class="avatar"><AppIcon name="user" :size="26" /></span>
           <div class="d-name">
-            <h3 class="serif">{{ selected.unit }}</h3>
+            <h3 class="serif">{{ selected.unit }}<small v-if="selected.phone" class="num phone"> {{ selected.phone }}</small></h3>
             <p>{{ selected.community }}{{ selected.names ? ` · ${selected.names}` : '' }}</p>
           </div>
           <span class="chip ok">{{ selected.badge }}</span>
@@ -258,6 +268,12 @@ async function pick(c) {
 .d-name h3 {
   margin: 0;
   font-size: 1.4rem;
+}
+.d-name .phone {
+  margin-left: 8px;
+  font-family: var(--font-sans);
+  font-size: 0.9rem;
+  color: var(--muted);
 }
 .d-name p {
   margin: 0;

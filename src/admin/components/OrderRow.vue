@@ -74,7 +74,8 @@ const addable = computed(() =>
     .filter((p) => p.is_active && !editLines.value.some((l) => l.product_id === String(p.id)))
     .map((p) => ({ ...p, price: stockOf(p, props.order.community_id).price })),
 )
-const editTotal = computed(() => editLines.value.reduce((s, l) => s + l.price * l.qty, 0))
+// 修改後總計＝商品小計＋原本運費
+const editTotal = computed(() => editLines.value.reduce((s, l) => s + l.price * l.qty, 0) + (props.order.shipping_fee || 0))
 // 可加到的上限：原本訂單裡的數量 + 目前剩餘可販售數量
 function maxFor(line) {
   const p = productMap.value.get(line.product_id)
@@ -117,6 +118,7 @@ async function saveEdit() {
     )
     const diff = r.total - props.order.total
     props.order.items = r.items
+    props.order.subtotal = r.subtotal ?? r.total
     props.order.total = r.total
     store.load(true) // 重新整理商品已售數量
     editOpen.value = false
@@ -161,11 +163,11 @@ async function advance() {
           <span v-if="store.scope === 'all' && store.communities.length > 1" class="comm">{{ store.communityName(order.community_id) || order.community }}</span>
         </strong>
         <small v-if="meta === 'time'" class="num">
-          {{ time(order.created_at) }}{{ order.customer_name ? ` · ${order.unit}` : '' }}
+          {{ time(order.created_at) }}{{ order.buyer_name ? ` · ${order.has_recipient ? order.recipient_district : order.buyer_district}` : order.customer_name ? ` · ${order.unit}` : '' }}
           <span v-if="payStatus === 'unpaid'" class="unpaid"> · 待付款</span>
         </small>
         <small v-else>
-          <span v-if="payStatus === 'unpaid'" class="unpaid">待付款 · </span>{{ order.customer_name ? `${order.unit} · ` : '' }}{{ summary(order) }}
+          <span v-if="payStatus === 'unpaid'" class="unpaid">待付款 · </span>{{ order.buyer_name ? `${order.has_recipient ? order.recipient_district : order.buyer_district} · ` : order.customer_name ? `${order.unit} · ` : '' }}{{ summary(order) }}
         </small>
       </span>
       <span class="amount num">{{ money(order.total) }}</span>
@@ -177,7 +179,17 @@ async function advance() {
       <div class="detail" :inert="!open">
         <dl>
           <div><dt>訂單編號</dt><dd class="num">{{ order.id }}</dd></div>
-          <div><dt>社區 / 戶別</dt><dd>{{ order.community }} {{ order.unit }}</dd></div>
+          <template v-if="order.buyer_name">
+            <div><dt>訂購人</dt><dd>{{ order.buyer_name }}　<a class="num tel" :href="`tel:${order.buyer_phone}`">{{ order.buyer_phone }}</a></dd></div>
+            <div v-if="!order.has_recipient"><dt>寄送地址</dt><dd>{{ order.buyer_city }}{{ order.buyer_district }}{{ order.buyer_address }}</dd></div>
+            <template v-else>
+              <div><dt>訂購人地址</dt><dd>{{ order.buyer_city }}{{ order.buyer_district }}{{ order.buyer_address }}</dd></div>
+              <div><dt>收件人</dt><dd>{{ order.recipient_name }}　<a class="num tel" :href="`tel:${order.recipient_phone}`">{{ order.recipient_phone }}</a></dd></div>
+              <div><dt>寄送地址</dt><dd>{{ order.recipient_city }}{{ order.recipient_district }}{{ order.recipient_address }}</dd></div>
+            </template>
+            <div><dt>社區</dt><dd>{{ order.community }}</dd></div>
+          </template>
+          <div v-else><dt>社區 / 戶別</dt><dd>{{ order.community }} {{ order.unit }}</dd></div>
           <div><dt>出貨日期</dt><dd class="num">{{ order.delivery_date }}</dd></div>
           <div><dt>付款方式</dt><dd>{{ paymentLabel(order) }}</dd></div>
           <div>
@@ -195,7 +207,12 @@ async function advance() {
             <span>{{ i.name }} × {{ i.qty }}</span>
             <span class="num">{{ money(i.price * i.qty) }}</span>
           </li>
+          <li v-if="order.shipping_fee" class="fee">
+            <span>運費</span>
+            <span class="num">{{ money(order.shipping_fee) }}</span>
+          </li>
         </ul>
+        <p v-if="order.note" class="order-note"><strong>備註</strong>{{ order.note }}</p>
         <button type="button" class="btn" :class="order.status === 'shipped' ? 'ghost' : 'primary'" :disabled="busy" @click="advance">
           {{ next[order.status].label }}
         </button>
@@ -316,6 +333,23 @@ async function advance() {
   font-size: 0.72rem;
   font-weight: 500;
   vertical-align: 2px;
+}
+.tel {
+  color: var(--primary-ink);
+}
+.items .fee {
+  color: var(--muted);
+}
+.order-note {
+  margin: -4px 12px 12px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--warn-bg);
+  font-size: 0.88rem;
+  white-space: pre-wrap;
+}
+.order-note strong {
+  margin-right: 8px;
 }
 .unpaid {
   color: var(--danger);

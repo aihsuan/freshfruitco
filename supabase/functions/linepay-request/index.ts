@@ -85,6 +85,8 @@ Deno.serve(async (req) => {
       quantity: i.qty,
       price: i.price,
     }))
+    // 宅配運費也列成一項，讓明細加總等於付款金額
+    if (o.shipping_fee > 0) products.push({ id: 'shipping', name: '宅配運費', quantity: 1, price: o.shipping_fee })
     const result = await linePay('/v4/payments/request', {
       amount: o.total,
       currency: 'TWD',

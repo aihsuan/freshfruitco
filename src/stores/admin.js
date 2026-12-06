@@ -94,8 +94,8 @@ export function productTotals(orders) {
   return [...map.values()].sort((a, b) => b.qty - a.qty)
 }
 
-// 客戶以「戶」為單位（社區 + 戶別）；同一戶不同家人的訂單合併計算
-export const customerKey = (o) => `${o.community}|${o.unit}`
+// 客戶辨識：宅配訂單用訂購人電話；社區取貨用「社區＋戶別」（同一戶不同家人合併）
+export const customerKey = (o) => (o.buyer_phone ? `tel|${o.buyer_phone}` : `${o.community}|${o.unit}`)
 
 export const STATUS = {
   pending: { label: '待確認', tone: 'warn' },

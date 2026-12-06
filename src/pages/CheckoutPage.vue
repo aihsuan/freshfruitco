@@ -9,6 +9,8 @@ import { normalizePayments, PAYMENT_DEFAULTS } from '../utils/payments'
 import { FEATURES } from '../config/features'
 import { submitOrder, startLinePay, cancelPendingPayment } from '../services/api'
 import { saveLastOrder, savePendingPay } from '../utils/lastOrder'
+import { shippingFee, validPhone, openDateRange, freeZoneText } from '../utils/shipping'
+import { TW_CITIES, TW_DISTRICTS } from '../data/twDistricts'
 import { money } from '../utils/format'
 import PageHeader from '../components/PageHeader.vue'
 import AppIcon from '../components/AppIcon.vue'
@@ -20,6 +22,10 @@ const site = useSiteStore()
 const base = useBase()
 site.load(String(router.currentRoute.value.params.slug))
 
+// 訂購資訊格式：unit 社區取貨（戶別）／delivery 宅配（訂購人姓名電話地址）
+const isDelivery = computed(() => site.community?.order_form === 'delivery')
+const isOpenDate = computed(() => site.community?.date_mode === 'open')
+
 const PROFILE_KEY = 'ffc-profile-v1'
 const saved = JSON.parse(localStorage.getItem(PROFILE_KEY) || '{}')
 
@@ -28,96 +34,208 @@ const form = reactive({
   unit: saved.unit || '',
   date: '',
   payment: saved.payment || '',
+  note: '',
+  buyer_name: saved.buyer_name || '',
+  buyer_phone: saved.buyer_phone || '',
+  buyer_city: saved.buyer_city || '',
+  buyer_district: saved.buyer_district || '',
+  buyer_address: saved.buyer_address || '',
+  has_recipient: false,
+  recipient_name: '',
+  recipient_phone: '',
+  recipient_city: '',
+  recipient_district: '',
+  recipient_address: '',
 })
 const errors = reactive({})
 const submitting = ref(false)
 const paying = ref(false)
 const submitError = ref('')
 
-// 出貨日期與付款方式：讀取後台「團購設定」
+// 地址區塊（訂購人／收件人）
+const addrBlocks = computed(() => [
+  { key: 'buyer', label: '訂購人地址', show: true },
+  { key: 'recipient', label: '收件人地址', show: form.has_recipient },
+])
+const districtsOf = (key) => TW_DISTRICTS[form[`${key}_city`]] || []
+for (const key of ['buyer', 'recipient'])
+  watch(
+    () => form[`${key}_city`],
+    () => {
+      if (form[`${key}_district`] && !districtsOf(key).includes(form[`${key}_district`])) form[`${key}_district`] = ''
+    },
+  )
+
+// 出貨日期：限定日期（後台設定）或不限日期（明天起到 N 天內自選）
 const weekday = ['日', '一', '二', '三', '四', '五', '六']
-const dates = computed(() =>
-  site.deliveryDates.map((iso) => {
-    const d = new Date(iso + 'T00:00')
-    return { value: iso, label: `${d.getMonth() + 1}/${d.getDate()}（${weekday[d.getDay()]}）` }
-  }),
-)
+const fmt = (iso) => {
+  const d = new Date(iso + 'T00:00')
+  return `${d.getMonth() + 1}/${d.getDate()}（${weekday[d.getDay()]}）`
+}
+const dates = computed(() => site.deliveryDates.map((iso) => ({ value: iso, label: fmt(iso) })))
+const openRange = computed(() => openDateRange(site.community))
 
 const payments = computed(() => {
   const pm = normalizePayments(site.settings?.payment_methods)
   return PAYMENT_DEFAULTS.filter((d) => pm[d.id].enabled).map((d) => ({ value: d.id, label: pm[d.id].label }))
 })
 // 已記住的付款方式若被後台關閉就清掉
-watch(payments, (list) => {
-  if (form.payment && !list.some((p) => p.value === form.payment)) form.payment = ''
-}, { immediate: true })
-const fields = {
-  ...(FEATURES.collectName ? { name: '請輸入訂購人姓名' } : {}),
-  unit: '請輸入戶別',
-  date: '請選擇出貨日期',
-  payment: '請選擇付款方式',
-}
+watch(
+  payments,
+  (list) => {
+    if (form.payment && !list.some((p) => p.value === form.payment)) form.payment = ''
+  },
+  { immediate: true },
+)
+
+// 運費：依收件地址（有填不同收件人就用收件人的）
+const shipCity = computed(() => (form.has_recipient ? form.recipient_city : form.buyer_city))
+const shipDistrict = computed(() => (form.has_recipient ? form.recipient_district : form.buyer_district))
+const fee = computed(() => (isDelivery.value ? shippingFee(site.community, shipCity.value, shipDistrict.value) : 0))
+const grand = computed(() => cart.total + (fee.value || 0))
+const freeText = computed(() => freeZoneText(site.community?.free_zones))
+
+// 檢查規則：回傳錯誤訊息或空字串
+const filled = (v) => String(v ?? '').trim() !== ''
+const rules = computed(() => {
+  const r = {}
+  if (isDelivery.value) {
+    r.buyer_name = () => (filled(form.buyer_name) ? '' : '請輸入訂購人姓名')
+    r.buyer_phone = () => (validPhone(form.buyer_phone) ? '' : '請輸入正確的電話（手機或市話）')
+    r.buyer_address = () =>
+      form.buyer_city && form.buyer_district && filled(form.buyer_address) ? '' : '請選擇縣市、區並填寫詳細地址'
+    if (form.has_recipient) {
+      r.recipient_name = () => (filled(form.recipient_name) ? '' : '請輸入收件人姓名')
+      r.recipient_phone = () => (validPhone(form.recipient_phone) ? '' : '請輸入正確的電話（手機或市話）')
+      r.recipient_address = () =>
+        form.recipient_city && form.recipient_district && filled(form.recipient_address) ? '' : '請選擇縣市、區並填寫詳細地址'
+    }
+  } else {
+    if (FEATURES.collectName) r.name = () => (filled(form.name) ? '' : '請輸入訂購人姓名')
+    r.unit = () => (filled(form.unit) ? '' : '請輸入戶別')
+  }
+  r.date = () => {
+    if (!form.date) return '請選擇出貨日期'
+    if (isOpenDate.value && (form.date < openRange.value.min || form.date > openRange.value.max))
+      return `請選擇 ${fmt(openRange.value.min)}～${fmt(openRange.value.max)} 之間的日期`
+    return ''
+  }
+  r.payment = () => (form.payment ? '' : '請選擇付款方式')
+  return r
+})
 
 function validate(key) {
-  const v = String(form[key]).trim()
-  if (!v) errors[key] = fields[key]
+  const msg = rules.value[key]?.()
+  if (msg) errors[key] = msg
   else delete errors[key]
 }
 
-// 已經標錯的欄位，一修正就立刻清掉錯誤
-Object.keys(fields).forEach((key) =>
-  watch(
-    () => form[key],
-    () => errors[key] && validate(key),
-  ),
+// 已經標錯的欄位，一修正就立刻重新檢查
+watch(
+  () => ({ ...form }),
+  () => Object.keys(errors).forEach((k) => (rules.value[k] ? validate(k) : delete errors[k])),
+  { deep: true },
 )
+
+// 錯誤時要聚焦的欄位
+const focusId = (key) =>
+  ({
+    buyer_address: form.buyer_city ? (form.buyer_district ? 'f-buyer-address' : 'f-buyer-district') : 'f-buyer-city',
+    recipient_address: form.recipient_city ? (form.recipient_district ? 'f-recipient-address' : 'f-recipient-district') : 'f-recipient-city',
+  })[key] || `f-${key.replace('_', '-')}`
 
 async function submit() {
   if (site.orderState !== 'open') {
-    submitError.value = '本期團購目前未開放下單'
+    submitError.value = site.orderState === 'paused' ? '本期團購尚未開放' : '本期團購目前未開放下單'
     return
   }
-  Object.keys(fields).forEach(validate)
-  const firstBad = Object.keys(fields).find((k) => errors[k])
+  Object.keys(errors).forEach((k) => delete errors[k])
+  Object.keys(rules.value).forEach(validate)
+  const firstBad = Object.keys(rules.value).find((k) => errors[k])
   if (firstBad) {
     await nextTick()
-    document.getElementById(`f-${firstBad}`)?.focus()
+    document.getElementById(focusId(firstBad))?.focus()
     return
   }
 
   submitting.value = true
   submitError.value = ''
   try {
+    const delivery = isDelivery.value
     const order = {
       community_slug: site.community?.slug || String(router.currentRoute.value.params.slug),
       community: community.value,
-      customer_name: FEATURES.collectName ? form.name.trim() : '',
-      unit: form.unit.trim(),
+      customer_name: delivery ? form.buyer_name.trim() : FEATURES.collectName ? form.name.trim() : '',
+      unit: delivery ? '' : form.unit.trim(),
       delivery_date: form.date,
       payment_method: form.payment,
       payment_label: payments.value.find((p) => p.value === form.payment)?.label,
+      note: form.note.trim(),
+      ...(delivery
+        ? {
+            buyer_name: form.buyer_name.trim(),
+            buyer_phone: form.buyer_phone.trim(),
+            buyer_city: form.buyer_city,
+            buyer_district: form.buyer_district,
+            buyer_address: form.buyer_address.trim(),
+            has_recipient: form.has_recipient,
+            ...(form.has_recipient
+              ? {
+                  recipient_name: form.recipient_name.trim(),
+                  recipient_phone: form.recipient_phone.trim(),
+                  recipient_city: form.recipient_city,
+                  recipient_district: form.recipient_district,
+                  recipient_address: form.recipient_address.trim(),
+                }
+              : {}),
+          }
+        : {}),
       items: cart.lines.map((l) => ({
         product_id: l.product.id,
         name: l.product.name,
         price: l.product.price,
         qty: l.qty,
       })),
-      total: cart.total,
+      total: grand.value,
     }
     const res = await submitOrder(order)
-    localStorage.setItem(PROFILE_KEY, JSON.stringify({ name: FEATURES.collectName ? order.customer_name : '', unit: order.unit, payment: order.payment_method }))
-    const dateLabel = dates.value.find((d) => d.value === order.delivery_date)?.label
-    const saved = {
+    // 記住這支手機的資料，下次自動帶入（不含收件人與備註）
+    localStorage.setItem(
+      PROFILE_KEY,
+      JSON.stringify({
+        name: FEATURES.collectName ? form.name.trim() : '',
+        unit: delivery ? saved.unit || '' : order.unit,
+        payment: order.payment_method,
+        ...(delivery
+          ? {
+              buyer_name: order.buyer_name,
+              buyer_phone: order.buyer_phone,
+              buyer_city: order.buyer_city,
+              buyer_district: order.buyer_district,
+              buyer_address: order.buyer_address,
+            }
+          : {
+              buyer_name: saved.buyer_name,
+              buyer_phone: saved.buyer_phone,
+              buyer_city: saved.buyer_city,
+              buyer_district: saved.buyer_district,
+              buyer_address: saved.buyer_address,
+            }),
+      }),
+    )
+    const savedOrder = {
       ...order,
       id: res.id,
+      subtotal: res.subtotal ?? cart.total,
+      shipping_fee: res.shipping_fee ?? (fee.value || 0),
       total: res.total ?? order.total,
       payment_label: res.payment_label || order.payment_label,
       payment_status: res.payment_status || 'unpaid',
-      date_label: dateLabel,
+      date_label: fmt(order.delivery_date),
     }
     // LINE Pay：付款成功才成立訂單。購物車先保留，付款失敗或取消可以直接再試
     if (order.payment_method === 'linepay') {
-      savePendingPay({ ...saved, payment_token: res.payment_token })
+      savePendingPay({ ...savedOrder, payment_token: res.payment_token })
       paying.value = true
       try {
         const pay = await startLinePay(res.id, window.location.origin + base.value)
@@ -134,12 +252,12 @@ async function submit() {
       }
     }
 
-    saveLastOrder(saved)
+    saveLastOrder(savedOrder)
     cart.clear()
     router.replace(`${base.value}/done`)
   } catch (e) {
     // 資料庫回傳的中文原因（例如商品已下架、未開放下單）直接顯示；其他錯誤顯示通用訊息
-    submitError.value = /[\u4e00-\u9fff]/.test(e?.message || '') ? e.message : '訂單送出失敗，請檢查網路後再試一次'
+    submitError.value = /[一-鿿]/.test(e?.message || '') ? e.message : '訂單送出失敗，請檢查網路後再試一次'
   } finally {
     if (!paying.value) submitting.value = false
   }
@@ -159,49 +277,94 @@ async function submit() {
         <p class="error" aria-hidden="true" />
       </div>
 
-      <div v-if="FEATURES.collectName" class="field">
-        <label for="f-name" class="label">訂購人</label>
-        <input
-          id="f-name"
-          v-model="form.name"
-          class="input"
-          :class="{ invalid: errors.name }"
-          placeholder="請輸入姓名"
-          autocomplete="name"
-          :aria-invalid="!!errors.name"
-          aria-describedby="e-name"
-          @blur="errors.name && validate('name')"
-        />
-        <p id="e-name" class="error" role="alert">{{ errors.name }}</p>
-      </div>
+      <!-- 格式 1：社區取貨 -->
+      <template v-if="!isDelivery">
+        <div v-if="FEATURES.collectName" class="field">
+          <label for="f-name" class="label">訂購人</label>
+          <input id="f-name" v-model="form.name" class="input" :class="{ invalid: errors.name }" placeholder="請輸入姓名" autocomplete="name" :aria-invalid="!!errors.name" aria-describedby="e-name" />
+          <p id="e-name" class="error" role="alert">{{ errors.name }}</p>
+        </div>
+        <div class="field">
+          <label for="f-unit" class="label">戶別</label>
+          <input id="f-unit" v-model="form.unit" class="input" :class="{ invalid: errors.unit }" placeholder="例 A棟 8F-2" :aria-invalid="!!errors.unit" aria-describedby="e-unit" />
+          <p id="e-unit" class="error" role="alert">{{ errors.unit }}</p>
+        </div>
+      </template>
 
-      <div class="field">
-        <label for="f-unit" class="label">戶別</label>
-        <input
-          id="f-unit"
-          v-model="form.unit"
-          class="input"
-          :class="{ invalid: errors.unit }"
-          placeholder="例 A棟 8F-2"
-          :aria-invalid="!!errors.unit"
-          aria-describedby="e-unit"
-          @blur="errors.unit && validate('unit')"
-        />
-        <p id="e-unit" class="error" role="alert">{{ errors.unit }}</p>
-      </div>
+      <!-- 格式 2：宅配 -->
+      <template v-else>
+        <div class="field">
+          <label for="f-buyer-name" class="label">訂購人姓名</label>
+          <input id="f-buyer-name" v-model="form.buyer_name" class="input" :class="{ invalid: errors.buyer_name }" placeholder="請輸入姓名" autocomplete="name" maxlength="40" :aria-invalid="!!errors.buyer_name" aria-describedby="e-buyer-name" />
+          <p id="e-buyer-name" class="error" role="alert">{{ errors.buyer_name }}</p>
+        </div>
+        <div class="field">
+          <label for="f-buyer-phone" class="label">電話</label>
+          <input id="f-buyer-phone" v-model="form.buyer_phone" class="input num" :class="{ invalid: errors.buyer_phone }" type="tel" inputmode="tel" placeholder="手機或市話，例 0912345678" autocomplete="tel" maxlength="20" :aria-invalid="!!errors.buyer_phone" aria-describedby="e-buyer-phone" />
+          <p id="e-buyer-phone" class="error" role="alert">{{ errors.buyer_phone }}</p>
+        </div>
 
+        <template v-for="blk in addrBlocks" :key="blk.key">
+          <template v-if="blk.key === 'recipient'">
+            <label class="check-row">
+              <input v-model="form.has_recipient" type="checkbox" />
+              <span>收件人與訂購人不同</span>
+            </label>
+          </template>
+          <template v-if="blk.show">
+            <template v-if="blk.key === 'recipient'">
+              <div class="field">
+                <label for="f-recipient-name" class="label">收件人姓名</label>
+                <input id="f-recipient-name" v-model="form.recipient_name" class="input" :class="{ invalid: errors.recipient_name }" placeholder="請輸入收件人姓名" maxlength="40" :aria-invalid="!!errors.recipient_name" aria-describedby="e-recipient-name" />
+                <p id="e-recipient-name" class="error" role="alert">{{ errors.recipient_name }}</p>
+              </div>
+              <div class="field">
+                <label for="f-recipient-phone" class="label">收件人電話</label>
+                <input id="f-recipient-phone" v-model="form.recipient_phone" class="input num" :class="{ invalid: errors.recipient_phone }" type="tel" inputmode="tel" placeholder="手機或市話" maxlength="20" :aria-invalid="!!errors.recipient_phone" aria-describedby="e-recipient-phone" />
+                <p id="e-recipient-phone" class="error" role="alert">{{ errors.recipient_phone }}</p>
+              </div>
+            </template>
+            <fieldset class="field addr" :aria-describedby="`e-${blk.key}-address`">
+              <legend class="label">{{ blk.label }}</legend>
+              <div class="addr-row">
+                <div class="select-wrap">
+                  <label :for="`f-${blk.key}-city`" class="sr-only">縣市</label>
+                  <select :id="`f-${blk.key}-city`" v-model="form[`${blk.key}_city`]" class="input" :class="{ placeholder: !form[`${blk.key}_city`], invalid: errors[`${blk.key}_address`] && !form[`${blk.key}_city`] }">
+                    <option value="" disabled>縣市</option>
+                    <option v-for="c in TW_CITIES" :key="c" :value="c">{{ c }}</option>
+                  </select>
+                  <AppIcon name="chevron-down" class="select-icon" />
+                </div>
+                <div class="select-wrap">
+                  <label :for="`f-${blk.key}-district`" class="sr-only">鄉鎮市區</label>
+                  <select :id="`f-${blk.key}-district`" v-model="form[`${blk.key}_district`]" class="input" :class="{ placeholder: !form[`${blk.key}_district`], invalid: errors[`${blk.key}_address`] && form[`${blk.key}_city`] && !form[`${blk.key}_district`] }" :disabled="!form[`${blk.key}_city`]">
+                    <option value="" disabled>鄉鎮市區</option>
+                    <option v-for="d in districtsOf(blk.key)" :key="d" :value="d">{{ d }}</option>
+                  </select>
+                  <AppIcon name="chevron-down" class="select-icon" />
+                </div>
+              </div>
+              <label :for="`f-${blk.key}-address`" class="sr-only">詳細地址</label>
+              <input :id="`f-${blk.key}-address`" v-model="form[`${blk.key}_address`]" class="input addr-detail" :class="{ invalid: errors[`${blk.key}_address`] && !form[`${blk.key}_address`].trim() }" placeholder="路名、巷弄、門牌、樓層" maxlength="120" />
+              <p :id="`e-${blk.key}-address`" class="error" role="alert">{{ errors[`${blk.key}_address`] }}</p>
+            </fieldset>
+          </template>
+        </template>
+        <p class="ship-note">
+          <AppIcon name="box" :size="16" />
+          <span>免運地區：{{ freeText || '無' }}；其他地區宅配費 {{ money(site.community?.shipping_fee || 0) }}。</span>
+        </p>
+      </template>
+
+      <!-- 出貨日期 -->
       <div class="field">
         <label for="f-date" class="label">出貨日期</label>
-        <div class="select-wrap">
-          <select
-            id="f-date"
-            v-model="form.date"
-            class="input"
-            :class="{ invalid: errors.date, placeholder: !form.date }"
-            :aria-invalid="!!errors.date"
-            aria-describedby="e-date"
-            @change="validate('date')"
-          >
+        <template v-if="isOpenDate">
+          <input id="f-date" v-model="form.date" type="date" class="input num" :class="{ invalid: errors.date, placeholder: !form.date }" :min="openRange.min" :max="openRange.max" :aria-invalid="!!errors.date" aria-describedby="e-date" />
+          <p v-if="!errors.date" class="hint-line">可選 {{ fmt(openRange.min) }}～{{ fmt(openRange.max) }}</p>
+        </template>
+        <div v-else class="select-wrap">
+          <select id="f-date" v-model="form.date" class="input" :class="{ invalid: errors.date, placeholder: !form.date }" :aria-invalid="!!errors.date" aria-describedby="e-date">
             <option value="" disabled>請選擇日期</option>
             <option v-for="d in dates" :key="d.value" :value="d.value">{{ d.label }}</option>
           </select>
@@ -214,15 +377,7 @@ async function submit() {
         <legend class="label">付款方式</legend>
         <div class="options">
           <label v-for="p in payments" :key="p.value" class="option" :class="{ on: form.payment === p.value }">
-            <input
-              :id="p.value === payments[0]?.value ? 'f-payment' : undefined"
-              v-model="form.payment"
-              type="radio"
-              name="payment"
-              :value="p.value"
-              class="sr-only"
-              @change="validate('payment')"
-            />
+            <input :id="p.value === payments[0]?.value ? 'f-payment' : undefined" v-model="form.payment" type="radio" name="payment" :value="p.value" class="sr-only" />
             <span class="radio" aria-hidden="true" />
             {{ p.label }}
           </label>
@@ -230,15 +385,25 @@ async function submit() {
         <p id="e-payment" class="error" role="alert">{{ errors.payment }}</p>
       </fieldset>
 
+      <div class="field">
+        <label for="f-note" class="label">備註 <span class="tag">選填</span></label>
+        <textarea id="f-note" v-model="form.note" class="input note" rows="3" maxlength="300" placeholder="例：請放管理室、下午才在家" />
+        <p class="error" aria-hidden="true" />
+      </div>
+
       <button type="submit" class="sr-only" tabindex="-1">送出</button>
     </form>
 
     <footer class="dock">
+      <div v-if="isDelivery" class="breakdown num">
+        <span>商品小計 {{ money(cart.total) }}</span>
+        <span>運費 {{ fee === null ? '選擇地址後計算' : fee === 0 ? '免運' : money(fee) }}</span>
+      </div>
       <div class="sum">
         <span class="count num">{{ cart.count }} 件商品</span>
         <span class="total">
           <span class="total-label">訂單總計</span>
-          <strong class="num">{{ money(cart.total) }}</strong>
+          <strong class="num">{{ money(grand) }}</strong>
         </span>
       </div>
       <p v-if="submitError" class="submit-error" role="alert">{{ submitError }}</p>
@@ -252,6 +417,65 @@ async function submit() {
 </template>
 
 <style scoped>
+.addr {
+  margin-bottom: 6px;
+}
+.addr-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.addr-detail {
+  margin-top: 10px;
+}
+.check-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  margin: 0 0 8px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.check-row input {
+  width: 22px;
+  height: 22px;
+  accent-color: var(--primary);
+}
+.ship-note {
+  display: flex;
+  gap: 8px;
+  margin: -4px 0 18px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--sand-1);
+  color: var(--ink-soft);
+  font-size: 0.85rem;
+  line-height: 1.5;
+}
+.ship-note :deep(svg) {
+  flex: none;
+  margin-top: 2px;
+  color: var(--primary-ink);
+}
+.hint-line {
+  margin: 6px 2px 0;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.note {
+  min-height: 84px;
+  padding: 12px 18px;
+  resize: vertical;
+  line-height: 1.5;
+}
+.breakdown {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 6px;
+  font-size: 0.88rem;
+  color: var(--muted);
+}
 .scroll {
   flex: 1;
   overflow-y: auto;

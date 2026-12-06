@@ -74,7 +74,16 @@ async function copyList() {
     ...demand.value.map((r) => `・${r.name} × ${r.qty}`),
     '',
     '【客戶明細】',
-    ...dayOrders.value.map((o) => `${o.unit}${o.customer_name ? ' ' + o.customer_name : ''}：${o.items.map((i) => `${i.name}×${i.qty}`).join('、')}`),
+    ...dayOrders.value.map((o) => {
+      const items = o.items.map((i) => `${i.name}×${i.qty}`).join('、')
+      if (o.buyer_name) {
+        const r = o.has_recipient
+          ? `${o.recipient_name} ${o.recipient_phone} ${o.recipient_city}${o.recipient_district}${o.recipient_address}`
+          : `${o.buyer_name} ${o.buyer_phone} ${o.buyer_city}${o.buyer_district}${o.buyer_address}`
+        return `${r}：${items}${o.note ? `（備註：${o.note}）` : ''}`
+      }
+      return `${o.unit}${o.customer_name ? ' ' + o.customer_name : ''}：${items}${o.note ? `（備註：${o.note}）` : ''}`
+    }),
   ]
   try {
     await navigator.clipboard.writeText(lines.join('\n'))

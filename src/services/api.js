@@ -4,6 +4,7 @@
 import { supabase } from '../lib/supabase'
 import { db, save, newId, toLocalInput } from '../data/demoDb'
 import { normalizePayments } from '../utils/payments'
+import { shippingFee, validPhone, cleanPhone, openDateRange } from '../utils/shipping'
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms))
 const clone = (v) => JSON.parse(JSON.stringify(v))
@@ -353,14 +354,32 @@ function demoStock(d, communityId, productId) {
   return { p, cp, price: cp?.price ?? p?.price, left: limit == null ? Infinity : limit - (cp?.sold || 0) }
 }
 
-// order: { community_slug, customer_name, unit, delivery_date, payment_method, items: [{ product_id, qty, ... }] }
-// 回傳 { id, total, payment_label, payment_status, payment_token }；金額由資料庫依該社區價格計算
+// order: { community_slug, delivery_date, payment_method, note, items: [{ product_id, qty }],
+//   社區取貨：unit（customer_name 選填）；宅配：buyer_*、has_recipient、recipient_* }
+// 回傳 { id, subtotal, shipping_fee, total, payment_label, payment_status, payment_token }
+// 金額與運費由資料庫依該社區設定重新計算
 export async function submitOrder(order) {
   if (!supabase) {
     await wait(800)
     const d = db()
     const c = d.communities.find((x) => x.slug === order.community_slug && x.is_active)
     if (!c) throw new Error('找不到這個社區')
+    if (c.is_paused) throw new Error('本期團購尚未開放')
+    const isDelivery = c.order_form === 'delivery'
+    if (isDelivery) {
+      if (!order.buyer_name?.trim()) throw new Error('請填寫訂購人姓名')
+      if (!validPhone(order.buyer_phone)) throw new Error('請填寫正確的訂購人電話')
+      if (!order.buyer_city || !order.buyer_district || !order.buyer_address?.trim()) throw new Error('請填寫完整的訂購人地址')
+      if (order.has_recipient) {
+        if (!order.recipient_name?.trim()) throw new Error('請填寫收件人姓名')
+        if (!validPhone(order.recipient_phone)) throw new Error('請填寫正確的收件人電話')
+        if (!order.recipient_city || !order.recipient_district || !order.recipient_address?.trim()) throw new Error('請填寫完整的收件人地址')
+      }
+    } else if (!order.unit?.trim()) throw new Error('請填寫戶別')
+    if (c.date_mode === 'open') {
+      const { min, max } = openDateRange(c)
+      if (!order.delivery_date || order.delivery_date < min || order.delivery_date > max) throw new Error('這個出貨日期無法選擇')
+    }
     for (const i of order.items) {
       const s = demoStock(d, c.id, i.product_id)
       if (!s.p || !s.p.is_active || !s.cp?.is_visible) throw new Error('有商品已下架，請回購物車確認')
@@ -371,7 +390,11 @@ export async function submitOrder(order) {
       s.cp.sold = (s.cp.sold || 0) + i.qty
       return { product_id: i.product_id, name: s.p.name, price: s.price, qty: i.qty }
     })
-    const total = items.reduce((n, i) => n + i.price * i.qty, 0)
+    const subtotal = items.reduce((n, i) => n + i.price * i.qty, 0)
+    const fee = isDelivery
+      ? shippingFee(c, order.has_recipient ? order.recipient_city : order.buyer_city, order.has_recipient ? order.recipient_district : order.buyer_district) || 0
+      : 0
+    const total = subtotal + fee
     const id = 'FF' + String(d.orders.length + 1).padStart(5, '0')
     const isLinePay = order.payment_method === 'linepay'
     const payment_token = isLinePay ? crypto.randomUUID() : null
@@ -381,8 +404,30 @@ export async function submitOrder(order) {
       created_at: new Date().toISOString(),
       community: c.name,
       community_id: c.id,
-      customer_name: order.customer_name || '',
-      unit: order.unit,
+      customer_name: isDelivery ? order.buyer_name.trim() : order.customer_name || '',
+      unit: isDelivery ? '' : order.unit,
+      note: (order.note || '').trim().slice(0, 300),
+      subtotal,
+      shipping_fee: fee,
+      ...(isDelivery
+        ? {
+            buyer_name: order.buyer_name.trim(),
+            buyer_phone: cleanPhone(order.buyer_phone),
+            buyer_city: order.buyer_city,
+            buyer_district: order.buyer_district,
+            buyer_address: order.buyer_address.trim(),
+            has_recipient: !!order.has_recipient,
+            ...(order.has_recipient
+              ? {
+                  recipient_name: order.recipient_name.trim(),
+                  recipient_phone: cleanPhone(order.recipient_phone),
+                  recipient_city: order.recipient_city,
+                  recipient_district: order.recipient_district,
+                  recipient_address: order.recipient_address.trim(),
+                }
+              : {}),
+          }
+        : {}),
       delivery_date: order.delivery_date,
       payment_method: order.payment_method,
       payment_label,
@@ -393,7 +438,7 @@ export async function submitOrder(order) {
       payment_token,
     })
     save()
-    return { id, total, payment_label, payment_status: 'unpaid', payment_token }
+    return { id, subtotal, shipping_fee: fee, total, payment_label, payment_status: 'unpaid', payment_token }
   }
   const { data, error } = await supabase.rpc('place_order', {
     payload: {
@@ -402,6 +447,18 @@ export async function submitOrder(order) {
       unit: order.unit,
       delivery_date: order.delivery_date,
       payment_method: order.payment_method,
+      note: order.note,
+      buyer_name: order.buyer_name,
+      buyer_phone: order.buyer_phone,
+      buyer_city: order.buyer_city,
+      buyer_district: order.buyer_district,
+      buyer_address: order.buyer_address,
+      has_recipient: !!order.has_recipient,
+      recipient_name: order.recipient_name,
+      recipient_phone: order.recipient_phone,
+      recipient_city: order.recipient_city,
+      recipient_district: order.recipient_district,
+      recipient_address: order.recipient_address,
       items: order.items.map((i) => ({ product_id: i.product_id, qty: i.qty })),
     },
   })
@@ -503,9 +560,10 @@ export async function adminUpdateOrderItems(orderId, items) {
     })
     const old_total = o.total
     o.items = lines
-    o.total = lines.reduce((n, l) => n + l.price * l.qty, 0)
+    o.subtotal = lines.reduce((n, l) => n + l.price * l.qty, 0)
+    o.total = o.subtotal + (o.shipping_fee || 0)
     save()
-    return { items: clone(lines), total: o.total, old_total }
+    return { items: clone(lines), subtotal: o.subtotal, total: o.total, old_total }
   }
   const { data, error } = await supabase.rpc('admin_update_order_items', { p_order_id: orderId, p_items: items })
   if (error) throw new Error(error.message)

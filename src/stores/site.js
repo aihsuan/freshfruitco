@@ -50,6 +50,7 @@ export const useSiteStore = defineStore('site', () => {
   const orderState = computed(() => {
     const c = community.value
     if (!c) return 'open'
+    if (c.is_paused) return 'paused'
     const now = new Date()
     if (c.order_open_at && now < new Date(c.order_open_at)) return 'before'
     if (c.order_close_at && now > new Date(c.order_close_at)) return 'after'

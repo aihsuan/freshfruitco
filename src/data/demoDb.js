@@ -4,7 +4,7 @@ import { demoProducts, defaultCategories } from './products'
 import { demoBanners } from './banners'
 import { normalizePayments } from '../utils/payments'
 
-const KEY = 'ffc-demo-db-v2' // v2：多社區
+const KEY = 'ffc-demo-db-v3' // v3：多社區＋宅配格式
 
 export const pad = (n) => String(n).padStart(2, '0')
 export const isoDate = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
@@ -131,8 +131,19 @@ function seedCommunities() {
     payment_methods: normalizePayments({ cash: { enabled: true }, linepay: { enabled: true } }),
     is_active: true,
     sort_order: i,
+    is_paused: false,
+    order_form: 'unit',
+    date_mode: 'fixed',
+    open_date_from: 1,
+    open_date_to: 10,
+    shipping_fee: 200,
+    free_zones: { 臺中市: ['大里區', '霧峰區', '烏日區', '太平區', '南屯區', '西屯區', '西區', '中區', '東區', '北區', '南區', '北屯區'] },
   })
-  return [mk('c-lufu', 'lufu', '示例社區', 0), mk('c-happy', 'happy', '幸福社區', 1)]
+  // 幸福社區示範「宅配＋不限日期」格式
+  return [
+    mk('c-lufu', 'lufu', '示例社區', 0),
+    { ...mk('c-happy', 'happy', '幸福社區', 1), order_form: 'delivery', date_mode: 'open' },
+  ]
 }
 
 function seed() {

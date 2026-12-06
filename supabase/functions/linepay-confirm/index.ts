@@ -72,7 +72,21 @@ Deno.serve(async (req) => {
       payment_label: o.payment_label,
       payment_status: 'paid',
       items: o.items,
+      subtotal: o.subtotal,
+      shipping_fee: o.shipping_fee,
       total: o.total,
+      note: o.note,
+      buyer_name: o.buyer_name,
+      buyer_phone: o.buyer_phone,
+      buyer_city: o.buyer_city,
+      buyer_district: o.buyer_district,
+      buyer_address: o.buyer_address,
+      has_recipient: o.has_recipient,
+      recipient_name: o.recipient_name,
+      recipient_phone: o.recipient_phone,
+      recipient_city: o.recipient_city,
+      recipient_district: o.recipient_district,
+      recipient_address: o.recipient_address,
     }
     if (o.payment_status === 'paid') return json({ status: 'paid', order: summary }, 200, origin)
     if (o.status !== 'awaiting_payment') {
