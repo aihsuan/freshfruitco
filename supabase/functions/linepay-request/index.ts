@@ -8,7 +8,8 @@
 import { createClient } from 'npm:@supabase/supabase-js@2'
 
 const env = (k: string) => Deno.env.get(k) ?? ''
-const allowed = env('ALLOWED_ORIGINS').split(',').map((s) => s.trim()).filter(Boolean)
+// 去掉前後空白與結尾的 /，避免設定時多打一個斜線就比對不到
+const allowed = env('ALLOWED_ORIGINS').split(',').map((s) => s.trim().replace(/\/+$/, '')).filter(Boolean)
 
 function cors(origin: string | null) {
   return {
