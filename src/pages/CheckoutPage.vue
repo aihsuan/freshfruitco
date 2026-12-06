@@ -94,6 +94,16 @@ const fmt = (iso) => {
   return `${d.getMonth() + 1}/${d.getDate()}（${weekday[d.getDay()]}）`
 }
 const dates = computed(() => site.deliveryDates.map((iso) => ({ value: iso, label: fmt(iso) })))
+// 限定日期只有一個可選時自動帶入；選過的日期已不在清單裡就清掉
+watch(
+  [dates, isOpenDate],
+  ([list, open]) => {
+    if (open) return
+    if (form.date && !list.some((d) => d.value === form.date)) form.date = ''
+    if (!form.date && list.length === 1) form.date = list[0].value
+  },
+  { immediate: true },
+)
 const openRange = computed(() => openDateRange(site.community))
 
 const payments = computed(() => {
