@@ -8,6 +8,13 @@ import { loadLastOrder, saveLastOrder, loadPendingPay, clearPendingPay } from '.
 import { confirmLinePay, cancelPendingPayment } from '../services/api'
 import { useCartStore } from '../stores/cart'
 
+const weekday = ['日', '一', '二', '三', '四', '五', '六']
+const dateLabel = (iso) => {
+  if (!iso) return ''
+  const d = new Date(iso + 'T00:00')
+  return `${d.getMonth() + 1}/${d.getDate()}（${weekday[d.getDay()]}）`
+}
+
 const route = useRoute()
 const router = useRouter()
 const cart = useCartStore()
@@ -28,13 +35,15 @@ onMounted(async () => {
     const r = await confirmLinePay(oid, q.transactionId)
     if (r.status === 'paid') {
       // 付款成功：訂單成立，清空購物車
-      if (pending && pending.id === oid) {
-        const { payment_token, ...o } = pending
-        order.value = { ...o, payment_status: 'paid' }
-        saveLastOrder(order.value)
-      } else {
-        order.value = null
-      }
+      // 優先用伺服器回傳的明細（從 LINE App 導回、換了瀏覽器也看得到）
+      const local = pending && pending.id === oid ? (({ payment_token, ...o }) => o)(pending) : null
+      const fromServer = r.order
+      order.value = fromServer
+        ? { ...fromServer, date_label: local?.date_label || dateLabel(fromServer.delivery_date) }
+        : local
+          ? { ...local, payment_status: 'paid' }
+          : null
+      if (order.value) saveLastOrder(order.value)
       clearPendingPay()
       cart.clear()
       state.value = 'done'

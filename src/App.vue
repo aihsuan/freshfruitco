@@ -1,5 +1,8 @@
 <script setup>
-import { computed, ref, watchEffect } from 'vue'
+import { computed, onMounted, ref, watchEffect } from 'vue'
+import { loadPendingPay, clearPendingPay, saveLastOrder } from './utils/lastOrder'
+import { checkPendingPayment } from './services/api'
+import { useCartStore } from './stores/cart'
 import { useRoute, useRouter } from 'vue-router'
 
 const transitionName = ref('fade')
@@ -9,6 +12,27 @@ const route = useRoute()
 // 後台使用自己的 RWD 版面，不套前台的手機外框
 const isAdmin = computed(() => route.path.startsWith('/admin'))
 watchEffect(() => document.body.classList.toggle('admin-mode', isAdmin.value))
+
+// LINE Pay 付款可能在 LINE App 完成後，從另一個瀏覽器回到網站；
+// 這裡在原本的瀏覽器打開網站時核對：已成立就清空購物車，未成立就清掉付款中紀錄
+onMounted(async () => {
+  await router.isReady()
+  const pending = loadPendingPay()
+  if (!pending || route.path.startsWith('/admin') || route.path === '/done') return
+  try {
+    const s = await checkPendingPayment(pending.id, pending.payment_token)
+    if (s === 'placed') {
+      const { payment_token, ...o } = pending
+      saveLastOrder({ ...o, payment_status: 'paid' })
+      useCartStore().clear()
+      clearPendingPay()
+    } else if (s === 'cancelled') {
+      clearPendingPay()
+    }
+  } catch {
+    /* 連不上時下次再核對 */
+  }
+})
 
 router.afterEach((to, from) => {
   if (from.matched.length === 0) return (transitionName.value = 'fade')

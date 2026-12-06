@@ -3,7 +3,9 @@
 import { computed, ref } from 'vue'
 import { useAdminStore, STATUS } from '../../stores/admin'
 import { paymentLabel, PAYMENT_STATUS } from '../../utils/payments'
-import { updateOrderPayment } from '../../services/api'
+import { updateOrderPayment, adminCancelOrder, adminUpdateOrderItems } from '../../services/api'
+import BottomSheet from './BottomSheet.vue'
+import QtyStepper from '../../components/QtyStepper.vue'
 import { useToast } from '../useToast'
 import { money } from '../../utils/format'
 import AppIcon from '../../components/AppIcon.vue'
@@ -35,6 +37,94 @@ async function togglePaid() {
     toast('更新失敗，請再試一次')
   } finally {
     payBusy.value = false
+  }
+}
+
+/* ---------- 取消訂單 ---------- */
+const who = () => props.order.customer_name || props.order.unit
+async function cancelOrder() {
+  const paidOnline = props.order.payment_method === 'linepay' && payStatus.value === 'paid'
+  const paidCash = props.order.payment_method !== 'linepay' && payStatus.value === 'paid'
+  let msg = `確定要取消 ${who()} 的訂單 ${props.order.id}（${money(props.order.total)}）嗎？\n商品數量會還回可販售數量，取消後無法復原。`
+  if (paidOnline) msg += `\n\n這筆已用 LINE Pay 付款，請另外到 LINE Pay 商家後台退款 ${money(props.order.total)}。`
+  else if (paidCash) msg += `\n\n這筆已收現金，請記得退還住戶。`
+  if (!confirm(msg)) return
+  busy.value = true
+  try {
+    await adminCancelOrder(props.order.id)
+    store.orders = store.orders.filter((o) => o.id !== props.order.id)
+    toast(`已取消 ${who()} 的訂單`)
+  } catch (e) {
+    toast(e.message || '取消失敗，請再試一次')
+  } finally {
+    busy.value = false
+  }
+}
+
+/* ---------- 修改商品 ---------- */
+const editOpen = ref(false)
+const editLines = ref([])
+const addId = ref('')
+const editError = ref('')
+const saving = ref(false)
+
+const productMap = computed(() => new Map(store.products.map((p) => [String(p.id), p])))
+const addable = computed(() =>
+  store.products.filter((p) => p.is_active && !editLines.value.some((l) => l.product_id === String(p.id))),
+)
+const editTotal = computed(() => editLines.value.reduce((s, l) => s + l.price * l.qty, 0))
+// 可加到的上限：原本訂單裡的數量 + 目前剩餘可販售數量
+function maxFor(line) {
+  const p = productMap.value.get(line.product_id)
+  if (!p || p.stock_limit == null) return 99
+  const orig = props.order.items.find((i) => String(i.product_id) === line.product_id)?.qty || 0
+  return Math.min(99, orig + Math.max(0, p.stock_limit - (p.sold || 0)))
+}
+
+function openEdit() {
+  editLines.value = props.order.items.map((i) => ({ ...i, product_id: String(i.product_id) }))
+  addId.value = ''
+  editError.value = ''
+  editOpen.value = true
+}
+function incLine(l) {
+  if (l.qty < maxFor(l)) l.qty++
+}
+function decLine(l) {
+  if (l.qty > 1) l.qty--
+  else editLines.value = editLines.value.filter((x) => x !== l)
+}
+function addLine() {
+  const p = productMap.value.get(addId.value)
+  if (!p) return
+  editLines.value.push({ product_id: String(p.id), name: p.name, price: p.price, qty: 1 })
+  addId.value = ''
+}
+async function saveEdit() {
+  editError.value = ''
+  if (!editLines.value.length) {
+    editError.value = '訂單至少要有一項商品；要整筆取消請用「取消訂單」'
+    return
+  }
+  saving.value = true
+  try {
+    const r = await adminUpdateOrderItems(
+      props.order.id,
+      editLines.value.map((l) => ({ product_id: l.product_id, qty: l.qty })),
+    )
+    const diff = r.total - props.order.total
+    props.order.items = r.items
+    props.order.total = r.total
+    store.load(true) // 重新整理商品已售數量
+    editOpen.value = false
+    if (!diff) toast('訂單已更新')
+    else if (payStatus.value === 'paid') {
+      toast(diff < 0 ? `訂單已更新，需退款 ${money(-diff)}` : `訂單已更新，需向住戶補收 ${money(diff)}`)
+    } else toast(`訂單已更新，金額 ${money(r.total)}`)
+  } catch (e) {
+    editError.value = e.message || '儲存失敗，請再試一次'
+  } finally {
+    saving.value = false
   }
 }
 
@@ -103,12 +193,114 @@ async function advance() {
         <button type="button" class="btn" :class="order.status === 'shipped' ? 'ghost' : 'primary'" :disabled="busy" @click="advance">
           {{ next[order.status].label }}
         </button>
+        <div class="sub-actions">
+          <button type="button" class="btn ghost" :disabled="busy" @click="openEdit">
+            <AppIcon name="box" :size="16" /> 修改商品
+          </button>
+          <button type="button" class="btn danger" :disabled="busy" @click="cancelOrder">
+            <AppIcon name="trash" :size="16" /> 取消訂單
+          </button>
+        </div>
       </div>
     </div>
+    <BottomSheet :open="editOpen" :title="`修改訂單 ${order.id}`" @close="editOpen = false">
+      <p class="hint edit-hint">原本的商品沿用下單時的單價；新加入的商品用目前價格。數量調整會同步更新可販售數量。</p>
+      <ul class="edit-list">
+        <li v-for="l in editLines" :key="l.product_id">
+          <span class="e-name">
+            <strong>{{ l.name }}</strong>
+            <small class="num">單價 {{ money(l.price) }}</small>
+          </span>
+          <QtyStepper size="lg" :qty="l.qty" :label="l.name" :max="maxFor(l)" @increase="incLine(l)" @decrease="decLine(l)" />
+        </li>
+        <li v-if="!editLines.length" class="hint">目前沒有商品</li>
+      </ul>
+      <div class="add-row">
+        <label :for="`add-${order.id}`" class="sr-only">加入商品</label>
+        <select :id="`add-${order.id}`" v-model="addId" class="input">
+          <option value="">加入其他商品…</option>
+          <option v-for="p in addable" :key="p.id" :value="String(p.id)">{{ p.name }}（{{ money(p.price) }}）</option>
+        </select>
+        <button type="button" class="btn soft" :disabled="!addId" @click="addLine"><AppIcon name="plus" :size="16" /> 加入</button>
+      </div>
+      <p class="edit-total">
+        <span>修改後金額</span>
+        <strong class="num">{{ money(editTotal) }}</strong>
+      </p>
+      <p v-if="editTotal !== order.total" class="hint num">
+        原本 {{ money(order.total) }}，{{ editTotal < order.total ? '少' : '多' }} {{ money(Math.abs(editTotal - order.total)) }}
+        <template v-if="payStatus === 'paid'">（{{ editTotal < order.total ? '需退款給住戶' : '需向住戶補收' }}）</template>
+      </p>
+      <p v-if="editError" class="error" role="alert">{{ editError }}</p>
+      <template #footer>
+        <button type="button" class="btn ghost" @click="editOpen = false">取消</button>
+        <button type="button" class="btn primary grow" :disabled="saving" @click="saveEdit">{{ saving ? '儲存中…' : '儲存修改' }}</button>
+      </template>
+    </BottomSheet>
   </li>
 </template>
 
 <style scoped>
+.sub-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 8px;
+}
+.sub-actions .btn {
+  width: 100%;
+  min-height: 40px;
+  font-size: 0.9rem;
+}
+.edit-hint {
+  margin-bottom: 12px;
+}
+.edit-list {
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+.edit-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.e-name {
+  display: grid;
+  min-width: 0;
+}
+.e-name small {
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+.add-row {
+  display: flex;
+  gap: 8px;
+}
+.add-row .input {
+  flex: 1;
+  min-width: 0;
+}
+.edit-total {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin: 16px 0 4px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  font-weight: 700;
+}
+.edit-total strong {
+  font-family: var(--font-serif);
+  font-size: 1.3rem;
+  color: var(--primary-ink);
+}
+.grow {
+  flex: 1;
+}
 .unpaid {
   color: var(--danger);
   font-weight: 700;

@@ -315,7 +315,7 @@ export async function confirmLinePay(orderId, transactionId) {
     if (!o || o.status !== 'awaiting_payment') return { status: 'failed', message: '付款已逾時，訂單未成立，請重新下單' }
     Object.assign(o, { status: 'pending', payment_status: 'paid' })
     save()
-    return { status: 'paid' }
+    return { status: 'paid', order: clone(o) }
   }
   const { data, error } = await supabase.functions.invoke('linepay-confirm', {
     body: { order_id: orderId, transaction_id: String(transactionId) },
@@ -349,6 +349,76 @@ export async function cancelPendingPayment(orderId, token) {
     return
   }
   await supabase.rpc('cancel_pending_payment', { p_order_id: orderId, p_token: token })
+}
+
+// 前台：查 LINE Pay 付款中訂單的結果 → 'placed' | 'cancelled' | 'awaiting'
+export async function checkPendingPayment(orderId, token) {
+  if (!supabase) {
+    const o = db().orders.find((x) => x.id === orderId && x.payment_token === token)
+    if (!o || o.status === 'cancelled') return 'cancelled'
+    return o.status === 'awaiting_payment' ? 'awaiting' : 'placed'
+  }
+  const { data, error } = await supabase.rpc('check_pending_payment', { p_order_id: orderId, p_token: token })
+  if (error) throw error
+  return data
+}
+
+// 後台：取消訂單（數量還回去）
+export async function adminCancelOrder(orderId) {
+  if (!supabase) {
+    const d = db()
+    const o = d.orders.find((x) => x.id === orderId)
+    if (!o) throw new Error('找不到訂單')
+    if (o.status !== 'cancelled') {
+      for (const i of o.items) {
+        const p = d.products.find((x) => x.id === i.product_id)
+        if (p) p.sold = Math.max(0, (p.sold || 0) - i.qty)
+      }
+      o.status = 'cancelled'
+      save()
+    }
+    return
+  }
+  const { error } = await supabase.rpc('admin_cancel_order', { p_order_id: orderId })
+  if (error) throw new Error(error.message)
+}
+
+// 後台：修改訂單商品 items: [{ product_id, qty }] → { items, total, old_total }
+export async function adminUpdateOrderItems(orderId, items) {
+  if (!supabase) {
+    const d = db()
+    const o = d.orders.find((x) => x.id === orderId)
+    if (!o) throw new Error('找不到訂單')
+    const want = new Map()
+    for (const i of items) if (i.qty > 0) want.set(i.product_id, (want.get(i.product_id) || 0) + i.qty)
+    if (!want.size) throw new Error('訂單至少要有一項商品；要整筆取消請用「取消訂單」')
+    const had = new Map(o.items.map((i) => [i.product_id, i]))
+    for (const id of new Set([...had.keys(), ...want.keys()])) {
+      const delta = (want.get(id) || 0) - (had.get(id)?.qty || 0)
+      const p = d.products.find((x) => x.id === id)
+      if (!p || !delta) continue
+      const left = p.stock_limit == null ? Infinity : p.stock_limit - (p.sold || 0)
+      if (delta > left) throw new Error(`「${p.name}」只剩 ${Math.max(left, 0)} 份`)
+    }
+    for (const id of new Set([...had.keys(), ...want.keys()])) {
+      const delta = (want.get(id) || 0) - (had.get(id)?.qty || 0)
+      const p = d.products.find((x) => x.id === id)
+      if (p && delta) p.sold = Math.max(0, (p.sold || 0) + delta)
+    }
+    const lines = [...want].map(([id, qty]) => {
+      const old = had.get(id)
+      const p = d.products.find((x) => x.id === id)
+      return old ? { ...old, qty } : { product_id: id, name: p.name, price: p.price, qty }
+    })
+    const old_total = o.total
+    o.items = lines
+    o.total = lines.reduce((s, l) => s + l.price * l.qty, 0)
+    save()
+    return { items: clone(lines), total: o.total, old_total }
+  }
+  const { data, error } = await supabase.rpc('admin_update_order_items', { p_order_id: orderId, p_items: items })
+  if (error) throw new Error(error.message)
+  return data
 }
 
 // 後台手動改付款狀態（例如現金尚未收到、或線下補收）

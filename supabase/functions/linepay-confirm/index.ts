@@ -1,5 +1,5 @@
 // LINE Pay：客人在 LINE Pay 授權後導回網站，由這裡向 LINE Pay 確認並請款
-// 呼叫：POST { order_id, transaction_id }  →  { status: 'paid' } 或 { status: 'failed', message }
+// 呼叫：POST { order_id, transaction_id }  →  { status: 'paid', order } 或 { status: 'failed', message }
 // 只有 LINE Pay 確認成功（returnCode 0000）才會成立訂單（狀態改為待確認、標記已付款）；
 // 失敗則取消並把保留的數量還回去。
 // 需要的 Secrets 與 linepay-request 相同。
@@ -61,7 +61,20 @@ Deno.serve(async (req) => {
     const { data: o, error } = await db.from('orders').select('*').eq('id', order_id).maybeSingle()
     if (error) throw error
     if (!o) return json({ status: 'failed', message: '找不到訂單' }, 404, origin)
-    if (o.payment_status === 'paid') return json({ status: 'paid' }, 200, origin)
+    // 回傳訂單明細，讓完成頁不論在哪個瀏覽器打開都能顯示（付款可能從 LINE App 導回）
+    const summary = {
+      id: o.id,
+      community: o.community,
+      customer_name: o.customer_name,
+      unit: o.unit,
+      delivery_date: o.delivery_date,
+      payment_method: o.payment_method,
+      payment_label: o.payment_label,
+      payment_status: 'paid',
+      items: o.items,
+      total: o.total,
+    }
+    if (o.payment_status === 'paid') return json({ status: 'paid', order: summary }, 200, origin)
     if (o.status !== 'awaiting_payment') {
       return json({ status: 'failed', message: '付款已逾時，訂單未成立，請重新下單' }, 200, origin)
     }
@@ -85,7 +98,7 @@ Deno.serve(async (req) => {
       .eq('id', o.id)
       .eq('status', 'awaiting_payment')
     if (upErr) throw upErr
-    return json({ status: 'paid' }, 200, origin)
+    return json({ status: 'paid', order: summary }, 200, origin)
   } catch (e) {
     console.error(e)
     return json({ status: 'failed', message: '付款確認暫時失敗，請稍後重新整理' }, 500, origin)
