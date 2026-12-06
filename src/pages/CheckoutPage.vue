@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useCartStore } from '../stores/cart'
 import { useCommunity } from '../composables/useCommunity'
@@ -10,6 +10,8 @@ import { FEATURES } from '../config/features'
 import { submitOrder, startLinePay, cancelPendingPayment } from '../services/api'
 import { saveLastOrder, savePendingPay } from '../utils/lastOrder'
 import { notePurchased } from '../utils/taste'
+import { mountTurnstile, turnstileEnabled } from '../utils/turnstile'
+import { logError } from '../utils/errorLog'
 import { shippingFee, validPhone, openDateRange, freeZoneText } from '../utils/shipping'
 import { TW_CITIES, TW_DISTRICTS, zipOf } from '../data/twDistricts'
 import { money } from '../utils/format'
@@ -55,6 +57,18 @@ const form = reactive({
   recipient_address: '',
 })
 const errors = reactive({})
+
+// 真人驗證（Cloudflare Turnstile）：大多數人看不到，只有需要時才出現勾選框
+const tsEl = ref(null)
+let ts = null
+let tsLoad = null
+onMounted(() => {
+  if (!turnstileEnabled() || !tsEl.value) return
+  tsLoad = mountTurnstile(tsEl.value)
+    .then((w) => (ts = w))
+    .catch((e) => logError(e.message))
+})
+onBeforeUnmount(() => ts?.remove())
 const submitting = ref(false)
 const paying = ref(false)
 const submitError = ref('')
@@ -215,7 +229,13 @@ async function submit() {
       })),
       total: grand.value,
     }
-    const res = await submitOrder(order)
+    let token = ''
+    if (turnstileEnabled()) {
+      await tsLoad
+      if (!ts) throw new Error('真人驗證載入失敗，請檢查網路後重新整理')
+      token = await ts.getToken()
+    }
+    const res = await submitOrder(order, token).finally(() => ts?.reset())
     notePurchased(slug, order.items.map((i) => i.product_id))
     // 記住這支手機的資料，下次自動帶入（不含收件人與備註）
     localStorage.setItem(
@@ -277,6 +297,7 @@ async function submit() {
   } catch (e) {
     // 資料庫回傳的中文原因（例如商品已下架、未開放下單）直接顯示；其他錯誤顯示通用訊息
     submitError.value = /[一-鿿]/.test(e?.message || '') ? e.message : '訂單送出失敗，請檢查網路後再試一次'
+    logError(`下單失敗：${e?.message || e}`, 'order')
   } finally {
     if (!paying.value) submitting.value = false
   }
@@ -426,6 +447,7 @@ async function submit() {
         <p class="error" aria-hidden="true" />
       </div>
 
+      <div ref="tsEl" class="ts-box" />
       <button type="submit" class="sr-only" tabindex="-1">送出</button>
     </form>
 
@@ -726,5 +748,10 @@ async function submit() {
   font-size: 0.78rem;
   font-weight: 500;
   color: var(--muted);
+}
+.ts-box:not(:empty) {
+  display: flex;
+  justify-content: center;
+  margin-top: 4px;
 }
 </style>

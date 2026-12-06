@@ -10,6 +10,7 @@ import AppIcon from '../components/AppIcon.vue'
 import { TW_CITIES, TW_DISTRICTS } from '../data/twDistricts'
 import BottomSheet from './components/BottomSheet.vue'
 import ImageUpload from './components/ImageUpload.vue'
+import ErrorLogPanel from './components/ErrorLogPanel.vue'
 
 const { toast } = useToast()
 const store = useAdminStore()
@@ -637,6 +638,8 @@ async function removeBanner(b) {
       <p v-else class="hint">尚未上傳共用 Banner。</p>
       <p class="hint">Banner 新增、刪除會立即生效；前台先顯示共用的，再顯示社區專屬的。</p>
     </div>
+
+    <ErrorLogPanel />
 
     <BottomSheet :open="sheetOpen" :title="bannerTarget ? '新增本社區專屬 Banner' : '新增共用 Banner'" @close="sheetOpen = false">
       <div class="field">

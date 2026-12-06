@@ -17,10 +17,11 @@ export const useAdminStore = defineStore('admin', () => {
   }
   const current = computed(() => communities.value.find((c) => c.id === scope.value) || null)
   const communityName = (id) => communities.value.find((c) => c.id === id)?.name || ''
-  // 依目前社區篩選的訂單
-  const scopedOrders = computed(() =>
+  // 依目前社區篩選的訂單（不含已取消；已取消的只在客戶紀錄裡當作歷史紀錄顯示）
+  const scopedAll = computed(() =>
     scope.value === 'all' ? orders.value : orders.value.filter((o) => o.community_id === scope.value),
   )
+  const scopedOrders = computed(() => scopedAll.value.filter((o) => o.status !== 'cancelled'))
   const loading = ref(false)
   const error = ref('')
   let loaded = false
@@ -87,6 +88,7 @@ export const useAdminStore = defineStore('admin', () => {
     current,
     communityName,
     scopedOrders,
+    scopedAll,
     loading,
     error,
     load,
@@ -126,6 +128,7 @@ export const STATUS = {
   pending: { label: '待確認', tone: 'warn' },
   confirmed: { label: '已確認', tone: 'ok' },
   shipped: { label: '已出貨', tone: 'muted' },
+  cancelled: { label: '已取消', tone: 'muted' },
 }
 
 // 某商品在某社區的設定（價格、數量留空時沿用商品預設）

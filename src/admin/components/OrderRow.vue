@@ -89,14 +89,15 @@ const place = computed(() => {
 async function cancelOrder() {
   const paidOnline = props.order.payment_method === 'linepay' && payStatus.value === 'paid'
   const paidCash = props.order.payment_method !== 'linepay' && payStatus.value === 'paid'
-  let msg = `確定要取消 ${who()} 的訂單 ${props.order.id}（${money(props.order.total)}）嗎？\n商品數量會還回可販售數量，取消後無法復原。`
+  let msg = `確定要取消 ${who()} 的訂單 ${props.order.id}（${money(props.order.total)}）嗎？\n商品數量會還回可販售數量。取消後無法恢復，但會保留在客戶紀錄裡。`
   if (paidOnline) msg += `\n\n這筆已用 LINE Pay 付款，請另外到 LINE Pay 商家後台退款 ${money(props.order.total)}。`
   else if (paidCash) msg += `\n\n這筆已收現金，請記得退還住戶。`
   if (!confirm(msg)) return
   busy.value = true
   try {
     await adminCancelOrder(props.order.id)
-    store.orders = store.orders.filter((o) => o.id !== props.order.id)
+    // 保留在資料裡（客戶紀錄看得到），各頁的列表與統計會自動排除已取消
+    Object.assign(props.order, { status: 'cancelled', cancel_source: 'admin', cancelled_at: new Date().toISOString() })
     toast(`已取消 ${who()} 的訂單`)
   } catch (e) {
     toast(e.message || '取消失敗，請再試一次')

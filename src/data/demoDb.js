@@ -251,7 +251,7 @@ function upgrade(d) {
     const p = d.products
     const it = (i, q) => ({ product_id: p[i].id, name: p[i].name, price: p[i].price, qty: q })
     d.orders.push(
-      mk(1, '陳經理', '12:00', [it(0, 2), it(1, 1)], 40, true),
+      mk(1, '陳經理', '12:00', [it(0, 2), it(1, 1)], 40, false),
       mk(2, '陳經理', '', [it(2, 3)], Math.min(now.getDate() - 1, 6), false),
       mk(3, 'Amy', '15:30', [it(3, 1)], Math.min(now.getDate() - 1, 3), false),
       mk(4, '陳經理', '14:00', [it(4, 2)], 0, false),

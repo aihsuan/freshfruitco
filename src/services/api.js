@@ -5,6 +5,7 @@ import { supabase } from '../lib/supabase'
 import { db, save, newId, toLocalInput } from '../data/demoDb'
 import { normalizePayments } from '../utils/payments'
 import { shippingFee, validPhone, cleanPhone, openDateRange } from '../utils/shipping'
+import { turnstileEnabled } from '../utils/turnstile'
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms))
 const clone = (v) => JSON.parse(JSON.stringify(v))
@@ -415,7 +416,7 @@ function demoOrderId(d, c) {
 //   宅配：buyer_*、has_recipient、recipient_* }
 // 回傳 { id, subtotal, shipping_fee, total, payment_label, payment_status, payment_token }
 // 金額與運費由資料庫依該社區設定重新計算
-export async function submitOrder(order) {
+export async function submitOrder(order, turnstileToken = '') {
   if (!supabase) {
     await wait(800)
     const d = db()
@@ -501,40 +502,60 @@ export async function submitOrder(order) {
     save()
     return { id, subtotal, shipping_fee: fee, total, payment_label, payment_status: 'unpaid', payment_token }
   }
-  const { data, error } = await supabase.rpc('place_order', {
-    payload: {
-      community_slug: order.community_slug,
-      customer_name: order.customer_name,
-      unit: order.unit,
-      deliver_by: order.deliver_by || '',
-      delivery_date: order.delivery_date,
-      payment_method: order.payment_method,
-      note: order.note,
-      buyer_name: order.buyer_name,
-      buyer_phone: order.buyer_phone,
-      buyer_city: order.buyer_city,
-      buyer_district: order.buyer_district,
-      buyer_address: order.buyer_address,
-      has_recipient: !!order.has_recipient,
-      recipient_name: order.recipient_name,
-      recipient_phone: order.recipient_phone,
-      recipient_city: order.recipient_city,
-      recipient_district: order.recipient_district,
-      recipient_address: order.recipient_address,
-      items: order.items.map((i) => ({ product_id: i.product_id, qty: i.qty })),
-    },
-  })
+  const payload = {
+    community_slug: order.community_slug,
+    customer_name: order.customer_name,
+    unit: order.unit,
+    deliver_by: order.deliver_by || '',
+    delivery_date: order.delivery_date,
+    payment_method: order.payment_method,
+    note: order.note,
+    buyer_name: order.buyer_name,
+    buyer_phone: order.buyer_phone,
+    buyer_city: order.buyer_city,
+    buyer_district: order.buyer_district,
+    buyer_address: order.buyer_address,
+    has_recipient: !!order.has_recipient,
+    recipient_name: order.recipient_name,
+    recipient_phone: order.recipient_phone,
+    recipient_city: order.recipient_city,
+    recipient_district: order.recipient_district,
+    recipient_address: order.recipient_address,
+    items: order.items.map((i) => ({ product_id: i.product_id, qty: i.qty })),
+  }
+  // 有設定 Turnstile：經過 Edge Function 驗證真人後下單；沒設定（尚未啟用）時直接呼叫資料庫
+  if (turnstileEnabled()) {
+    const { data, error } = await supabase.functions.invoke('place-order', {
+      body: { payload, turnstile_token: turnstileToken },
+    })
+    if (error) {
+      let msg = ''
+      try {
+        msg = (await error.context?.json())?.error
+      } catch {
+        /* ignore */
+      }
+      throw new Error(msg || '訂單送出失敗')
+    }
+    return data
+  }
+  const { data, error } = await supabase.rpc('place_order', { payload })
   if (error) throw new Error(error.message || '訂單送出失敗')
   return data
 }
 
 // 後台只看正式訂單：LINE Pay 等待付款中、已取消的不算
 export async function fetchOrders() {
-  if (!supabase) return clone(db().orders.filter((o) => !['awaiting_payment', 'cancelled'].includes(o.status)))
+  // 後台取消的訂單也載入（保留紀錄，在客戶紀錄裡看得到）；LINE Pay 沒付款自動取消的不算
+  if (!supabase)
+    return clone(
+      db().orders.filter((o) => o.status !== 'awaiting_payment' && (o.status !== 'cancelled' || o.cancel_source === 'admin')),
+    )
   const { data, error } = await supabase
     .from('orders')
     .select('*')
-    .not('status', 'in', '(awaiting_payment,cancelled)')
+    .neq('status', 'awaiting_payment')
+    .or('status.neq.cancelled,cancel_source.eq.admin')
     .order('created_at')
   if (error) throw error
   return data
@@ -592,7 +613,10 @@ export async function adminCancelOrder(orderId) {
     const d = db()
     const o = d.orders.find((x) => x.id === orderId)
     if (!o) throw new Error('找不到訂單')
-    if (o.status !== 'cancelled') demoRelease(d, o)
+    if (o.status !== 'cancelled') {
+      demoRelease(d, o)
+      Object.assign(o, { cancel_source: 'admin', cancelled_at: new Date().toISOString() })
+    }
     save()
     return
   }
@@ -811,6 +835,22 @@ export async function markOrdersPaid(ids) {
     return
   }
   const { error } = await supabase.from('orders').update({ payment_status: 'paid', paid_at }).in('id', ids)
+  if (error) throw error
+}
+
+/* =====================================================================
+   錯誤紀錄（後台）
+   ===================================================================== */
+export async function fetchClientErrors() {
+  if (!supabase) return []
+  const { data, error } = await supabase.from('client_errors').select('*').order('last_at', { ascending: false }).limit(100)
+  if (error) throw error
+  return data
+}
+
+export async function clearClientErrors() {
+  if (!supabase) return
+  const { error } = await supabase.from('client_errors').delete().gte('id', 0)
   if (error) throw error
 }
 

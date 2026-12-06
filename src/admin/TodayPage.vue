@@ -1,6 +1,7 @@
 <script setup>
 import { computed } from 'vue'
-import { useAdminStore, productTotals, sumQty, sumTotal } from '../stores/admin'
+import { useRouter } from 'vue-router'
+import { useAdminStore, productTotals, sumQty, sumTotal, customerKey } from '../stores/admin'
 import AppIcon from '../components/AppIcon.vue'
 import BarList from './components/BarList.vue'
 import OrderRow from './components/OrderRow.vue'
@@ -14,6 +15,19 @@ const todays = computed(() =>
 )
 const ranking = computed(() => productTotals(todays.value).map((r) => ({ label: r.name, value: r.qty })))
 const pending = computed(() => todays.value.filter((o) => o.status === 'pending').length)
+// 月結提醒：上個月以前的月結訂單還沒結清
+const router = useRouter()
+const monthStart = new Date(new Date().getFullYear(), new Date().getMonth(), 1)
+const overdue = computed(() => {
+  const list = store.scopedOrders.filter(
+    (o) => o.payment_method === 'monthly' && o.payment_status !== 'paid' && new Date(o.created_at) < monthStart,
+  )
+  return { customers: new Set(list.map(customerKey)).size, amount: sumTotal(list) }
+})
+function goMonthly() {
+  sessionStorage.setItem('ffc-admin-customers-tab', 'monthly')
+  router.push('/admin/customers')
+}
 const dateLabel = new Date().toLocaleDateString('zh-TW', { year: 'numeric', month: '2-digit', day: '2-digit', weekday: 'short' })
 </script>
 
@@ -23,6 +37,15 @@ const dateLabel = new Date().toLocaleDateString('zh-TW', { year: 'numeric', mont
       <h2 class="page-title serif">今日概況</h2>
       <p class="date num">{{ dateLabel }}</p>
     </div>
+
+    <button v-if="overdue.customers" type="button" class="overdue" @click="goMonthly">
+      <AppIcon name="clock" :size="18" />
+      <span>
+        <strong>月結提醒：{{ overdue.customers }} 位客戶上個月以前還沒結清</strong>
+        <small class="num">共 ${{ overdue.amount.toLocaleString('zh-TW') }}・點這裡查看月結客戶</small>
+      </span>
+      <AppIcon name="chevron-right" :size="18" />
+    </button>
 
     <div class="stats">
       <div class="panel stat">
@@ -63,6 +86,26 @@ const dateLabel = new Date().toLocaleDateString('zh-TW', { year: 'numeric', mont
   align-items: baseline;
   justify-content: space-between;
   margin: 12px 0 14px;
+}
+.overdue {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  margin-bottom: 14px;
+  padding: 12px 14px;
+  border-radius: var(--radius);
+  background: #fde8e4;
+  color: #8a2a1e;
+  text-align: left;
+}
+.overdue > span {
+  flex: 1;
+  display: grid;
+}
+.overdue small {
+  font-size: 0.82rem;
+  opacity: 0.9;
 }
 .page-title {
   margin: 0;

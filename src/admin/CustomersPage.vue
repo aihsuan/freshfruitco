@@ -35,7 +35,8 @@ const months = Array.from({ length: 12 }, (_, i) => {
 // 依客戶分組所有訂單
 const byCustomer = computed(() => {
   const map = new Map()
-  for (const o of store.scopedOrders) {
+  // 含已取消的訂單（保留紀錄）；金額、次數統計只算有效訂單
+  for (const o of store.scopedAll) {
     const k = customerKey(o)
     // 宅配客戶以姓名＋電話顯示；社區取貨以戶別顯示；辦公室以訂購人顯示
     if (!map.has(k))
@@ -66,35 +67,44 @@ const list = computed(() => {
   const q = norm(keyword.value)
   return [...byCustomer.value.values()]
     .map((c) => {
-      const mo = c.orders.filter((o) => monthOf(o) === month.value)
-      return { ...c, monthOrders: mo, count: mo.length, amount: sumTotal(mo) }
+      const all = c.orders.filter((o) => monthOf(o) === month.value)
+      const mo = all.filter((o) => o.status !== 'cancelled')
+      return {
+        ...c,
+        monthAll: all.slice().sort((a, b) => b.created_at.localeCompare(a.created_at)),
+        monthOrders: mo,
+        count: mo.length,
+        cancelled: all.length - mo.length,
+        amount: sumTotal(mo),
+      }
     })
-    .filter((c) => (q ? norm(c.unit + c.names + c.phone).includes(q) : c.count > 0))
+    .filter((c) => (q ? norm(c.unit + c.names + c.phone).includes(q) : c.count > 0 || c.cancelled > 0))
     .sort((a, b) => b.amount - a.amount)
 })
 
 const selected = computed(() => {
   const c = list.value.find((x) => x.key === selectedKey.value)
   if (!c) return null
+  const live = c.orders.filter((o) => o.status !== 'cancelled')
   const [y, m] = month.value.split('-').map(Number)
   const trend = Array.from({ length: 6 }, (_, i) => {
     const d = new Date(y, m - 1 - (5 - i), 1)
     const key = ym(d)
     return {
       label: `${d.getMonth() + 1}月`,
-      value: sumTotal(c.orders.filter((o) => monthOf(o) === key)),
+      value: sumTotal(live.filter((o) => monthOf(o) === key)),
       current: i === 5,
     }
   })
-  const recent = c.orders.filter((o) => Date.now() - new Date(o.created_at) < 90 * 864e5).length
-  const last = c.orders.reduce((a, o) => (o.created_at > a ? o.created_at : a), '')
+  const recent = live.filter((o) => Date.now() - new Date(o.created_at) < 90 * 864e5).length
+  const last = live.reduce((a, o) => (o.created_at > a ? o.created_at : a), '')
   return {
     ...c,
     trend,
-    favorites: productTotals(c.orders).slice(0, 3),
+    favorites: productTotals(live).slice(0, 3),
     badge: recent >= 6 ? '高回購客戶' : recent >= 2 ? '回購客戶' : '新客戶',
     last: last ? new Date(last).toLocaleDateString('zh-TW', { month: '2-digit', day: '2-digit' }) : '—',
-    total: sumTotal(c.orders),
+    total: sumTotal(live),
   }
 })
 
@@ -151,7 +161,7 @@ async function pick(c) {
               <small v-if="c.phone" class="num">{{ c.phone }}</small>
               <small v-if="c.names">{{ c.names }}</small>
             </span>
-            <span class="r num">{{ c.count }} 次</span>
+            <span class="r num">{{ c.count }} 次<small v-if="c.cancelled" class="cx">取消 {{ c.cancelled }}</small></span>
             <span class="r num strong">${{ c.amount.toLocaleString('zh-TW') }}</span>
           </button>
         </li>
@@ -192,6 +202,18 @@ async function pick(c) {
         <ul class="fav">
           <li v-for="(f, i) in selected.favorites" :key="f.product_id" class="chip" :class="i === 0 ? 'ok' : 'muted'">
             {{ f.name }} · {{ f.qty }} 件
+          </li>
+        </ul>
+        <h4 class="sub-title">本月訂購紀錄</h4>
+        <ul class="hist">
+          <li v-for="o in selected.monthAll" :key="o.id" :class="{ cancelled: o.status === 'cancelled' }">
+            <span class="num h-date">{{ new Date(o.created_at).toLocaleDateString('zh-TW', { month: 'numeric', day: 'numeric' }) }}</span>
+            <span class="h-items">
+              <span class="num h-id">{{ o.id }}</span>
+              {{ o.items.map((i) => `${i.name}×${i.qty}`).join('、') }}
+            </span>
+            <span class="num h-amt">${{ o.total.toLocaleString('zh-TW') }}</span>
+            <span class="chip" :class="o.status === 'cancelled' ? 'muted' : 'ok'">{{ o.status === 'cancelled' ? '已取消' : '有效' }}</span>
           </li>
         </ul>
         <p class="meta">
@@ -364,6 +386,42 @@ async function pick(c) {
   gap: 8px;
   margin: 0;
   padding: 0;
+}
+.cx {
+  display: block;
+  font-size: 0.74rem;
+  color: var(--muted);
+}
+.hist {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.hist li {
+  display: grid;
+  grid-template-columns: 40px 1fr auto auto;
+  gap: 8px;
+  align-items: center;
+  font-size: 0.88rem;
+}
+.h-items {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink-soft);
+}
+.h-id {
+  margin-right: 4px;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+.hist li.cancelled .h-items,
+.hist li.cancelled .h-amt {
+  text-decoration: line-through;
+  color: var(--muted);
 }
 .meta {
   margin: 14px 0 0;

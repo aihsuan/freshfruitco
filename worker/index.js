@@ -7,20 +7,17 @@ const RESERVED = new Set(['admin', 'cart', 'checkout', 'done', 'assets', 'api'])
 const SITE = 'Fresh Fruit 社區團購'
 const DEFAULT_DESC = '產地直送的當季水果，社區一起團購'
 
-// 讀社區資料（Supabase 公開 API；結果在 Cloudflare 快取 5 分鐘）
+// 讀社區的分享資料（Supabase get_share_meta；社區資料表本身不公開）
 async function getCommunity(slug, env) {
   if (!env.SUPABASE_URL || !env.SUPABASE_ANON_KEY) return null
-  const url =
-    `${env.SUPABASE_URL}/rest/v1/communities?select=name,tagline,share_image_url,logo_url` +
-    `&slug=eq.${encodeURIComponent(slug)}&is_active=eq.true&limit=1`
   try {
-    const res = await fetch(url, {
-      headers: { apikey: env.SUPABASE_ANON_KEY, Accept: 'application/json' },
-      cf: { cacheTtl: 300, cacheEverything: true },
+    const res = await fetch(`${env.SUPABASE_URL}/rest/v1/rpc/get_share_meta`, {
+      method: 'POST',
+      headers: { apikey: env.SUPABASE_ANON_KEY, 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ p_slug: slug }),
     })
     if (!res.ok) return null
-    const rows = await res.json()
-    return rows?.[0] || null
+    return (await res.json()) || null
   } catch {
     return null
   }
