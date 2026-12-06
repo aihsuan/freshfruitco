@@ -1,5 +1,5 @@
 <script setup>
-import { onMounted, ref } from 'vue'
+import { nextTick, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useCartStore } from '../stores/cart'
 import { fetchProducts } from '../services/api'
@@ -30,6 +30,29 @@ async function share() {
     if (e?.name !== 'AbortError') shareMsg.value = '無法自動分享，請手動複製網址'
   }
   setTimeout(() => (shareMsg.value = ''), 2600)
+}
+
+// 移除商品：先跳確認視窗（數量減到 0 也一樣）
+const confirming = ref(null)
+const cancelBtn = ref(null)
+let lastFocus = null
+async function askRemove(line) {
+  lastFocus = document.activeElement
+  confirming.value = line
+  await nextTick()
+  cancelBtn.value?.focus()
+}
+function closeConfirm() {
+  confirming.value = null
+  lastFocus?.focus?.()
+}
+function confirmRemove() {
+  cart.remove(confirming.value.product.id)
+  confirming.value = null
+}
+function onDecrease(line) {
+  if (line.qty <= 1) askRemove(line)
+  else cart.decrease(line.product.id)
 }
 
 // 重新整理也保留購物車；進來時用最新商品資料核對一次
@@ -63,6 +86,9 @@ onMounted(async () => {
           <div class="info">
             <h2>{{ line.product.name }}</h2>
             <p class="unit num">單價 {{ money(line.product.price) }}</p>
+            <button type="button" class="remove" :aria-label="`移除 ${line.product.name}`" @click="askRemove(line)">
+              <AppIcon name="trash" :size="16" /> 刪除
+            </button>
           </div>
           <div class="right">
             <p class="subtotal num">{{ money(line.product.price * line.qty) }}</p>
@@ -72,7 +98,7 @@ onMounted(async () => {
               :label="line.product.name"
               :max="remainingOf(line.product)"
               @increase="cart.add(line.product)"
-              @decrease="cart.decrease(line.product.id)"
+              @decrease="onDecrease(line)"
             />
           </div>
         </li>
@@ -84,6 +110,25 @@ onMounted(async () => {
         <button type="button" class="link-btn" @click="router.push('/')">去逛逛當季水果</button>
       </div>
     </div>
+
+    <Transition name="confirm">
+      <div v-if="confirming" class="confirm-root" @click.self="closeConfirm" @keydown.esc="closeConfirm">
+        <div class="confirm" role="alertdialog" aria-modal="true" aria-labelledby="rm-title" aria-describedby="rm-desc">
+          <h2 id="rm-title" class="serif">要移除這個商品嗎？</h2>
+          <div id="rm-desc" class="rm-item">
+            <img :src="confirming.product.image_url" alt="" width="56" height="56" />
+            <span>
+              <strong>{{ confirming.product.name }}</strong>
+              <small class="num">{{ confirming.qty }} 件 · {{ money(confirming.product.price * confirming.qty) }}</small>
+            </span>
+          </div>
+          <div class="rm-actions">
+            <button ref="cancelBtn" type="button" class="btn-cancel" @click="closeConfirm">取消</button>
+            <button type="button" class="btn-remove" @click="confirmRemove">移除</button>
+          </div>
+        </div>
+      </div>
+    </Transition>
 
     <footer v-if="cart.count > 0" class="dock">
       <button v-if="FEATURES.shareCart" type="button" class="share" @click="share">
@@ -128,6 +173,106 @@ onMounted(async () => {
   font-size: 0.88rem;
   color: var(--primary-ink);
 }
+.remove {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 36px;
+  margin: 2px 0 -8px -2px;
+  padding: 0 6px 0 2px;
+  border-radius: 8px;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+.remove:hover,
+.remove:active {
+  color: var(--danger);
+  background: rgba(179, 38, 30, 0.06);
+}
+
+.confirm-root {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  align-items: flex-end;
+  background: rgba(45, 32, 22, 0.4);
+}
+.confirm {
+  width: 100%;
+  padding: 22px 20px calc(18px + var(--safe-bottom));
+  border-radius: 22px 22px 0 0;
+  background: var(--bg);
+  box-shadow: 0 -10px 30px -10px rgba(45, 32, 22, 0.3);
+}
+.confirm h2 {
+  margin: 0 0 14px;
+  font-size: 1.2rem;
+}
+.rm-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px;
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+.rm-item img {
+  width: 56px;
+  height: 56px;
+  border-radius: 10px;
+  object-fit: cover;
+}
+.rm-item span {
+  display: grid;
+}
+.rm-item small {
+  color: var(--muted);
+}
+.rm-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-top: 16px;
+}
+.btn-cancel,
+.btn-remove {
+  min-height: 52px;
+  border-radius: var(--radius-pill);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+.btn-cancel {
+  border: 1px solid var(--sand-3);
+  color: var(--ink-soft);
+}
+.btn-remove {
+  color: #fff;
+  background: var(--danger);
+  box-shadow: 0 6px 14px -6px rgba(179, 38, 30, 0.5);
+}
+.btn-remove:active,
+.btn-cancel:active {
+  transform: scale(0.98);
+}
+.confirm-enter-active,
+.confirm-leave-active {
+  transition: opacity 220ms var(--ease-out);
+}
+.confirm-enter-active .confirm,
+.confirm-leave-active .confirm {
+  transition: transform 300ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+.confirm-enter-from,
+.confirm-leave-to {
+  opacity: 0;
+}
+.confirm-enter-from .confirm,
+.confirm-leave-to .confirm {
+  transform: translateY(100%);
+}
+
 .notice {
   margin: 4px 0 8px;
   padding: 10px 14px;

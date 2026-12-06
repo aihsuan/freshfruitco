@@ -38,6 +38,10 @@ export const useCartStore = defineStore('cart', () => {
     else line.qty--
   }
 
+  function remove(id) {
+    delete items.value[id]
+  }
+
   function clear() {
     items.value = {}
   }
@@ -64,5 +68,5 @@ export const useCartStore = defineStore('cart', () => {
     return notes
   }
 
-  return { items, lines, count, total, qtyOf, add, addQty, decrease, clear, sync }
+  return { items, lines, count, total, qtyOf, add, addQty, decrease, remove, clear, sync }
 })
