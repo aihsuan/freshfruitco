@@ -30,5 +30,5 @@ export function paymentLabel(order) {
 
 export const PAYMENT_STATUS = {
   paid: { label: '已付款', tone: 'ok' },
-  unpaid: { label: '未付款', tone: 'warn' },
+  unpaid: { label: '待付款', tone: 'warn' },
 }

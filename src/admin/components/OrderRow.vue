@@ -22,12 +22,12 @@ const busy = ref(false)
 const time = (iso) => new Date(iso).toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit', hour12: false })
 const summary = (o) => o.items.map((i) => `${i.name} × ${i.qty}`).join('、')
 
-// 付款狀態：舊資料沒有這個欄位時，現金視為已付
-const payStatus = computed(() => props.order.payment_status || (props.order.payment_method === 'cash' ? 'paid' : 'unpaid'))
+// 付款狀態：現金下單時是待付款，收到款項後在這裡手動標記已付款
+const payStatus = computed(() => props.order.payment_status || 'unpaid')
 const payBusy = ref(false)
 async function togglePaid() {
   const to = payStatus.value === 'paid' ? 'unpaid' : 'paid'
-  if (to === 'unpaid' && !confirm('確定要把這筆訂單改回「未付款」嗎？')) return
+  if (to === 'unpaid' && !confirm('確定要把這筆訂單改回「待付款」嗎？')) return
   payBusy.value = true
   try {
     await updateOrderPayment(props.order.id, to)
@@ -156,10 +156,10 @@ async function advance() {
         <strong>{{ order.customer_name || order.unit }}</strong>
         <small v-if="meta === 'time'" class="num">
           {{ time(order.created_at) }}{{ order.customer_name ? ` · ${order.unit}` : '' }}
-          <span v-if="payStatus === 'unpaid'" class="unpaid"> · 未付款</span>
+          <span v-if="payStatus === 'unpaid'" class="unpaid"> · 待付款</span>
         </small>
         <small v-else>
-          <span v-if="payStatus === 'unpaid'" class="unpaid">未付款 · </span>{{ order.customer_name ? `${order.unit} · ` : '' }}{{ summary(order) }}
+          <span v-if="payStatus === 'unpaid'" class="unpaid">待付款 · </span>{{ order.customer_name ? `${order.unit} · ` : '' }}{{ summary(order) }}
         </small>
       </span>
       <span class="amount num">{{ money(order.total) }}</span>
@@ -179,7 +179,7 @@ async function advance() {
             <dd>
               <span class="chip" :class="PAYMENT_STATUS[payStatus].tone">{{ PAYMENT_STATUS[payStatus].label }}</span>
               <button type="button" class="pay-toggle" :disabled="payBusy" @click="togglePaid">
-                {{ payStatus === 'paid' ? '改回未付款' : '標記已付款' }}
+                {{ payStatus === 'paid' ? '改回待付款' : '標記已付款' }}
               </button>
             </dd>
           </div>

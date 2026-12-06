@@ -108,7 +108,7 @@ async function submit() {
       id: res.id,
       total: res.total ?? order.total,
       payment_label: res.payment_label || order.payment_label,
-      payment_status: res.payment_status || (order.payment_method === 'cash' ? 'paid' : 'unpaid'),
+      payment_status: res.payment_status || 'unpaid',
       date_label: dateLabel,
     }
     // LINE Pay：付款成功才成立訂單。購物車先保留，付款失敗或取消可以直接再試

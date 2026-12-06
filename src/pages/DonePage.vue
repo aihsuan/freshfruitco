@@ -95,9 +95,10 @@ const lead = computed(() => {
           <div v-if="order.customer_name"><dt>訂購人</dt><dd>{{ order.customer_name }}</dd></div>
           <div><dt>出貨日期</dt><dd class="num">{{ order.date_label || order.delivery_date }}</dd></div>
           <div><dt>付款方式</dt><dd>{{ paymentLabel(order) }}</dd></div>
-          <div v-if="order.payment_method === 'linepay'">
+          <div>
             <dt>付款狀態</dt>
-            <dd class="paid">已付款</dd>
+            <dd v-if="order.payment_status === 'paid'" class="paid">已付款</dd>
+            <dd v-else class="unpaid">待付款</dd>
           </div>
         </dl>
         <ul class="items">

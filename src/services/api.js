@@ -232,7 +232,7 @@ export async function submitOrder(order) {
       const p = d.products.find((x) => x.id === i.product_id)
       p.sold = (p.sold || 0) + i.qty
     }
-    const payment_status = order.payment_method === 'cash' ? 'paid' : 'unpaid'
+    const payment_status = 'unpaid' // 現金也先待付款，後台收款後手動標記
     const isLinePay = order.payment_method === 'linepay'
     const payment_token = isLinePay ? crypto.randomUUID() : null
     d.orders.push({
