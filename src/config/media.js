@@ -5,6 +5,8 @@ export const MEDIA = {
   logo: { width: 780, height: 156, ratio: '5:1', displayHeight: 46, formats: 'PNG（去背）/ WebP' },
   // 首頁 Banner：2:1 橫幅，重要文字請放在中間 80% 範圍內
   banner: { width: 1200, height: 600, ratio: '2:1', formats: 'JPG / WebP' },
+  // 分享預覽圖：LINE / Facebook 分享連結時顯示，1.91:1 橫圖
+  share: { width: 1200, height: 630, ratio: '1.91:1', formats: 'JPG / WebP' },
   // 商品圖：1:1 正方形
   product: { width: 800, height: 800, ratio: '1:1', formats: 'JPG / WebP' },
 }

@@ -1,8 +1,9 @@
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useCartStore } from '../stores/cart'
-import { fetchCategories } from '../services/api'
+import { fetchCategories, lookupOrder } from '../services/api'
+import { STATUS } from '../stores/admin'
 import { useBase } from '../composables/useBase'
 import { useSiteStore } from '../stores/site'
 import { MEDIA } from '../config/media'
@@ -105,6 +106,43 @@ function clearSearch() {
   if (route.query.q) router.replace({ query: { ...route.query, q: undefined } })
 }
 
+/* ---------- 右上角：社區簡介、訂單查詢（後台有開啟才顯示） ---------- */
+const showIntro = computed(() => !!site.community?.show_intro)
+const showLookup = computed(() => !!site.community?.enable_lookup)
+const panel = ref('') // '' | 'intro' | 'lookup'
+const lookupKeyLabel = computed(() => (site.community?.order_form === 'delivery' ? '訂購人姓名' : '戶別'))
+const lk = reactive({ id: '', key: '', busy: false, error: '', result: null })
+function openPanel(p) {
+  panel.value = p
+  if (p === 'lookup') Object.assign(lk, { error: '', result: null })
+}
+async function doLookup() {
+  lk.error = ''
+  lk.result = null
+  if (!lk.id.trim() || !lk.key.trim()) {
+    lk.error = `請輸入訂單編號與${lookupKeyLabel.value}`
+    return
+  }
+  lk.busy = true
+  try {
+    const r = await lookupOrder(String(route.params.slug), lk.id, lk.key)
+    if (r) lk.result = r
+    else lk.error = `查不到這筆訂單，請確認訂單編號與${lookupKeyLabel.value}是否正確`
+  } catch {
+    lk.error = '查詢失敗，請稍後再試'
+  } finally {
+    lk.busy = false
+  }
+}
+const statusText = (s) => (s === 'cancelled' ? '已取消' : STATUS[s]?.label || s)
+const statusTone = (s) => (s === 'cancelled' ? 'muted' : s === 'shipped' ? 'done' : s === 'confirmed' ? 'ok' : 'warn')
+const weekdayZh = ['日', '一', '二', '三', '四', '五', '六']
+const fmtDate = (iso) => {
+  if (!iso) return ''
+  const d = new Date(String(iso).slice(0, 10) + 'T00:00')
+  return `${d.getMonth() + 1}/${d.getDate()}（${weekdayZh[d.getDay()]}）`
+}
+
 // 加入購物車時底部按鈕輕彈一下
 const bump = ref(false)
 watch(
@@ -135,7 +173,16 @@ watch(
           />
           <span v-else class="serif">Fresh<em>Fruit</em></span>
         </h1>
-        <button type="button" class="cart-btn" :aria-label="`購物車，${cart.count} 件`" @click="router.push(`${base}/cart`)">
+        <!-- 有開啟簡介或訂單查詢時顯示這兩個圖示；否則維持購物車 -->
+        <div v-if="showIntro || showLookup" class="top-icons">
+          <button v-if="showIntro" type="button" class="cart-btn" aria-label="社區簡介" @click="openPanel('intro')">
+            <AppIcon name="info" :size="27" />
+          </button>
+          <button v-if="showLookup" type="button" class="cart-btn" aria-label="訂單查詢" @click="openPanel('lookup')">
+            <AppIcon name="receipt" :size="26" />
+          </button>
+        </div>
+        <button v-else type="button" class="cart-btn" :aria-label="`購物車，${cart.count} 件`" @click="router.push(`${base}/cart`)">
           <AppIcon name="bag" :size="28" />
           <Transition name="pop">
             <span v-if="cart.count" :key="cart.count" class="badge num">{{ cart.count }}</span>
@@ -217,6 +264,63 @@ watch(
         <button v-if="keyword" type="button" class="retry" @click="clearSearch">清除搜尋</button>
       </div>
     </div>
+
+    <!-- 社區簡介 -->
+    <Transition name="fade-up">
+      <div v-if="panel === 'intro'" class="share-sheet" @click.self="panel = ''" @keydown.esc="panel = ''">
+        <div class="share-card info-card" role="dialog" aria-modal="true" aria-labelledby="intro-title">
+          <button type="button" class="sheet-close" aria-label="關閉" @click="panel = ''"><AppIcon name="x" :size="22" /></button>
+          <img v-if="site.community?.logo_url" :src="site.community.logo_url" alt="" class="intro-logo" />
+          <h2 id="intro-title" class="serif">{{ site.community?.name }}</h2>
+          <p class="intro-text">{{ site.community?.intro }}</p>
+          <div v-if="site.community?.contact_phone || site.community?.contact_line" class="contact">
+            <a v-if="site.community?.contact_phone" :href="`tel:${site.community.contact_phone}`" class="contact-item">
+              <AppIcon name="phone" :size="18" /> <span class="num">{{ site.community.contact_phone }}</span>
+            </a>
+            <span v-if="site.community?.contact_line" class="contact-item">
+              <AppIcon name="chat" :size="18" /> LINE：{{ site.community.contact_line }}
+            </span>
+          </div>
+        </div>
+      </div>
+    </Transition>
+
+    <!-- 訂單查詢 -->
+    <Transition name="fade-up">
+      <div v-if="panel === 'lookup'" class="share-sheet" @click.self="panel = ''" @keydown.esc="panel = ''">
+        <div class="share-card info-card" role="dialog" aria-modal="true" aria-labelledby="lookup-title">
+          <button type="button" class="sheet-close" aria-label="關閉" @click="panel = ''"><AppIcon name="x" :size="22" /></button>
+          <h2 id="lookup-title" class="serif">訂單查詢</h2>
+          <form class="lookup-form" novalidate @submit.prevent="doLookup">
+            <label for="lk-id" class="lk-label">訂單編號</label>
+            <input id="lk-id" v-model="lk.id" class="lk-input num" placeholder="例 FF00012" autocapitalize="characters" autocomplete="off" />
+            <label for="lk-key" class="lk-label">{{ lookupKeyLabel }}</label>
+            <input id="lk-key" v-model="lk.key" class="lk-input" :placeholder="lookupKeyLabel === '戶別' ? '例 A棟 8F-2' : '下單時填的姓名'" autocomplete="off" />
+            <p v-if="lk.error" class="lk-error" role="alert">{{ lk.error }}</p>
+            <button type="submit" class="btn-primary lk-btn" :disabled="lk.busy">{{ lk.busy ? '查詢中…' : '查詢' }}</button>
+          </form>
+          <section v-if="lk.result" class="lk-result" aria-live="polite">
+            <div class="lk-head">
+              <strong class="num">{{ lk.result.id }}</strong>
+              <span class="lk-chip" :class="statusTone(lk.result.status)">{{ statusText(lk.result.status) }}</span>
+              <span class="lk-chip" :class="lk.result.payment_status === 'paid' ? 'ok' : 'warn'">{{ lk.result.payment_status === 'paid' ? '已付款' : '待付款' }}</span>
+            </div>
+            <dl>
+              <div><dt>出貨日期</dt><dd class="num">{{ fmtDate(lk.result.delivery_date) }}</dd></div>
+              <div><dt>付款方式</dt><dd>{{ lk.result.payment_label }}</dd></div>
+              <div v-if="lk.result.buyer_name"><dt>訂購人</dt><dd>{{ lk.result.buyer_name }} <span class="num">{{ lk.result.buyer_phone }}</span></dd></div>
+              <div v-if="lk.result.ship_area"><dt>寄送地區</dt><dd>{{ lk.result.ship_area }}</dd></div>
+              <div v-if="!lk.result.buyer_name && lk.result.unit"><dt>戶別</dt><dd>{{ lk.result.unit }}</dd></div>
+            </dl>
+            <ul class="lk-items">
+              <li v-for="i in lk.result.items" :key="i.product_id"><span>{{ i.name }} × {{ i.qty }}</span><span class="num">{{ money(i.price * i.qty) }}</span></li>
+              <li v-if="lk.result.shipping_fee"><span>運費</span><span class="num">{{ money(lk.result.shipping_fee) }}</span></li>
+            </ul>
+            <p class="lk-total"><span>總計</span><strong class="num serif">{{ money(lk.result.total) }}</strong></p>
+          </section>
+        </div>
+      </div>
+    </Transition>
 
     <Transition name="fade-up">
       <div v-if="shared" class="share-sheet" role="dialog" aria-modal="true" aria-labelledby="share-title">
@@ -539,6 +643,175 @@ watch(
   font-weight: 700;
 }
 
+.top-icons {
+  display: flex;
+  gap: 2px;
+  margin-right: -8px;
+}
+.top-icons .cart-btn {
+  margin-right: 0;
+}
+.info-card {
+  position: relative;
+  padding-top: 26px;
+}
+.sheet-close {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  color: var(--muted);
+}
+.intro-logo {
+  height: 40px;
+  width: auto;
+  max-width: 70%;
+  object-fit: contain;
+  margin-bottom: 10px;
+}
+.intro-text {
+  margin: 0 0 14px;
+  white-space: pre-wrap;
+  line-height: 1.7;
+  color: var(--ink-soft);
+}
+.contact {
+  display: grid;
+  gap: 8px;
+}
+.contact-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  text-decoration: none;
+  font-weight: 500;
+}
+.contact-item :deep(svg) {
+  color: var(--primary-ink);
+}
+.lookup-form {
+  display: grid;
+  gap: 6px;
+}
+.lk-label {
+  margin-top: 6px;
+  font-weight: 700;
+  font-size: 0.95rem;
+}
+.lk-input {
+  min-height: 50px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  font-size: 1rem;
+}
+.lk-input:focus {
+  outline: none;
+  border-color: var(--sand-3);
+  box-shadow: var(--ring);
+}
+.lk-error {
+  margin: 4px 0 0;
+  color: var(--danger);
+  font-size: 0.9rem;
+}
+.lk-btn {
+  margin-top: 10px;
+  min-height: 52px;
+}
+.lk-result {
+  margin-top: 16px;
+  padding: 14px;
+  border-radius: var(--radius);
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+.lk-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.lk-head strong {
+  margin-right: auto;
+  font-size: 1.05rem;
+}
+.lk-chip {
+  padding: 2px 10px;
+  border-radius: var(--radius-pill);
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+.lk-chip.ok {
+  color: #3f6b45;
+  background: #e2ecdd;
+}
+.lk-chip.warn {
+  color: var(--primary-ink);
+  background: #f3e1d6;
+}
+.lk-chip.done {
+  color: #fff;
+  background: #3f6b45;
+}
+.lk-chip.muted {
+  color: var(--muted);
+  background: var(--sand-1);
+}
+.lk-result dl {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  font-size: 0.92rem;
+}
+.lk-result dl div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+.lk-result dt {
+  color: var(--muted);
+}
+.lk-result dd {
+  margin: 0;
+  text-align: right;
+}
+.lk-items {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 10px 0 0;
+  border-top: 1px dashed var(--line);
+  display: grid;
+  gap: 4px;
+  font-size: 0.92rem;
+  color: var(--ink-soft);
+}
+.lk-items li,
+.lk-total {
+  display: flex;
+  justify-content: space-between;
+}
+.lk-total {
+  margin: 10px 0 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  font-weight: 700;
+}
+.lk-total strong {
+  color: var(--primary-ink);
+  font-size: 1.2rem;
+}
 .share-sheet {
   position: absolute;
   inset: 0;

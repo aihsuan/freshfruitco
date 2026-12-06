@@ -138,6 +138,13 @@ function seedCommunities() {
     open_date_to: 10,
     shipping_fee: 200,
     free_zones: { 臺中市: ['大里區', '霧峰區', '烏日區', '太平區', '南屯區', '西屯區', '西區', '中區', '東區', '北區', '南區', '北屯區'] },
+    share_image_url: '',
+    tagline: '產地直送的當季水果，社區一起團購',
+    show_intro: true,
+    intro: '我們是在地的水果團購，每週從產地直送當季水果到社區。\n有任何問題歡迎聯絡我們。',
+    contact_phone: '0912345678',
+    contact_line: '@freshfruit',
+    enable_lookup: true,
   })
   // 幸福社區示範「宅配＋不限日期」格式
   return [

@@ -1,11 +1,21 @@
-// Cloudflare Workers（靜態網站）部署設定
+// Cloudflare Workers 部署設定
 // name 要和 Cloudflare 後台的 Worker 名稱一致
 {
   "name": "freshfruitco",
   "compatibility_date": "2026-12-01",
+  // 社區網址的分享預覽（LINE / FB 縮圖與副標）由這支程式加上
+  "main": "worker/index.js",
   "assets": {
     "directory": "./dist",
-    // 找不到的網址（/cart、/admin…）一律交給 index.html，由 Vue Router 處理
-    "not_found_handling": "single-page-application"
+    "binding": "ASSETS",
+    // 找不到的網址（/lufu、/cart、/admin…）一律交給 index.html，由 Vue Router 處理
+    "not_found_handling": "single-page-application",
+    // 只有頁面網址先經過 Worker；圖片、程式檔直接由靜態檔回應
+    "run_worker_first": ["/*", "!/assets/*", "!/favicon.svg"]
+  },
+  // 讀取社區名稱與分享圖用的 Supabase 公開設定（publishable key 本來就公開在網頁上）
+  "vars": {
+    "SUPABASE_URL": "https://vscwkbrwhvcscvjytwio.supabase.co",
+    "SUPABASE_ANON_KEY": "sb_publishable_4AQzqmGJM0Bvmon-reMquw_gGceXy_j"
   }
 }

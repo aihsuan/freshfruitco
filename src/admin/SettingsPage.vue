@@ -1,6 +1,6 @@
 <script setup>
 import { computed, reactive, ref, watch } from 'vue'
-import { fetchBanners, saveBanner, deleteBanner, saveCommunity } from '../services/api'
+import { fetchBanners, saveBanner, deleteBanner, saveCommunity, setDefaultCommunity } from '../services/api'
 import { MEDIA } from '../config/media'
 import { isoDate } from '../data/demoDb'
 import { normalizePayments, PAYMENT_DEFAULTS } from '../utils/payments'
@@ -34,6 +34,13 @@ const blank = () => ({
   open_date_to: 10,
   shipping_fee: 200,
   free_zones: { 臺中市: ['大里區', '霧峰區', '烏日區', '太平區', '南屯區', '西屯區', '西區', '中區', '東區', '北區', '南區', '北屯區'] },
+  share_image_url: '',
+  tagline: '',
+  show_intro: false,
+  intro: '',
+  contact_phone: '',
+  contact_line: '',
+  enable_lookup: false,
 })
 
 // 目前選的社區的設定（表單）
@@ -120,6 +127,7 @@ function validate() {
     const b = Number(settings.open_date_to)
     if (!Number.isInteger(a) || !Number.isInteger(b) || a < 0 || b > 120 || b < a) errors.openRange = '請設定正確的天數範圍（例如 1～10 天）'
   }
+  if (settings.show_intro && !settings.intro.trim()) errors.intro = '開啟簡介時請填寫社區介紹'
   if (settings.order_form === 'delivery' && (!Number.isInteger(Number(settings.shipping_fee)) || Number(settings.shipping_fee) < 0))
     errors.fee = '請輸入宅配費（整數，可以是 0）'
   const pm = settings.payment_methods
@@ -182,6 +190,19 @@ function setCityAll(on) {
   touch()
 }
 
+/* ---------- 首頁預設社區（沒有代號的網址導到這裡） ---------- */
+const defaultId = computed(() => store.communities.find((c) => c.is_active)?.id)
+async function makeDefault(c) {
+  if (!c.is_active) return toast('停用中的社區不能設為首頁預設')
+  try {
+    await setDefaultCommunity(c.id)
+    await store.load(true)
+    toast(`首頁 ${window.location.host}/ 會導到「${c.name}」`)
+  } catch (e) {
+    toast(e.message || '設定失敗，請再試一次')
+  }
+}
+
 /* ---------- 新增社區 ---------- */
 const newOpen = ref(false)
 const creating = ref(false)
@@ -217,6 +238,13 @@ async function createCommunity() {
           open_date_to: src.open_date_to,
           shipping_fee: src.shipping_fee,
           free_zones: clone(src.free_zones || {}),
+          share_image_url: src.share_image_url || '',
+          tagline: src.tagline || '',
+          show_intro: !!src.show_intro,
+          intro: src.intro || '',
+          contact_phone: src.contact_phone || '',
+          contact_line: src.contact_line || '',
+          enable_lookup: !!src.enable_lookup,
         }
       : { ...blank(), id: undefined }
     const saved = await saveCommunity({
@@ -291,7 +319,9 @@ async function removeBanner(b) {
             <strong>{{ c.name }}</strong>
             <a :href="siteUrl(c.slug)" target="_blank" rel="noopener" class="comm-url num">{{ siteUrl(c.slug) }}</a>
           </div>
+          <span v-if="c.id === defaultId" class="chip warn">首頁預設</span>
           <span class="chip" :class="c.is_active ? 'ok' : 'muted'">{{ c.is_active ? '啟用中' : '已停用' }}</span>
+          <button v-if="c.id !== defaultId && c.is_active" type="button" class="btn ghost small" @click="makeDefault(c)">設為首頁預設</button>
           <button type="button" class="btn soft" @click="store.setScope(c.id)">設定</button>
         </li>
       </ul>
@@ -325,6 +355,13 @@ async function removeBanner(b) {
             <button type="button" class="btn ghost small" @click="copyUrl(store.current.slug)"><AppIcon name="copy" :size="16" /> 複製</button>
           </div>
           <p class="hint">停用後，這個社區的網址會顯示「找不到這個社區」，不能下單。</p>
+          <div class="default-row">
+            <template v-if="store.current?.id === defaultId">
+              <span class="chip warn">首頁預設</span>
+              <span class="hint">沒有代號的網址 {{ hostPrefix }} 會導到這個社區。</span>
+            </template>
+            <button v-else type="button" class="btn ghost small" :disabled="!store.current?.is_active" @click="makeDefault(store.current)">設為首頁預設社區</button>
+          </div>
         </div>
       </div>
 
@@ -494,6 +531,63 @@ async function removeBanner(b) {
       <button v-if="settings.logo_url" type="button" class="btn ghost small" @click="(settings.logo_url = ''), touch()">移除 Logo，改用文字</button>
     </div>
 
+
+      <!-- 分享預覽（LINE / FB） -->
+      <div class="panel card">
+        <h3>分享預覽</h3>
+        <p class="hint">把社區網址貼到 LINE、Facebook 時顯示的縮圖與文字。</p>
+        <div class="field">
+          <span class="label">分享圖</span>
+          <ImageUpload id="s-share" v-model="settings.share_image_url" :spec="MEDIA.share" folder="share" label="上傳分享圖" @update:model-value="touch" />
+          <button v-if="settings.share_image_url" type="button" class="btn ghost small" @click="(settings.share_image_url = ''), touch()">移除分享圖</button>
+        </div>
+        <div class="field flush">
+          <label for="s-tagline">副標（一句介紹）</label>
+          <input id="s-tagline" v-model="settings.tagline" class="input" maxlength="60" placeholder="例：產地直送的當季水果，社區一起團購" @input="touch" />
+        </div>
+        <div class="og-preview" aria-hidden="true">
+          <img v-if="settings.share_image_url || settings.logo_url" :src="settings.share_image_url || settings.logo_url" alt="" :class="{ logo: !settings.share_image_url }" />
+          <div class="og-text">
+            <strong>{{ settings.name || '社區名稱' }}｜Fresh Fruit 社區團購</strong>
+            <small>{{ settings.tagline || '產地直送的當季水果，社區一起團購' }}</small>
+            <small class="og-url">{{ hostPrefix }}{{ settings.slug }}</small>
+          </div>
+        </div>
+        <p class="hint">沒有分享圖時會用 Logo。LINE 會快取預覽，已傳出的連結可能要一段時間才會更新。</p>
+      </div>
+
+      <!-- 社區簡介與訂單查詢 -->
+      <div class="panel card">
+        <div class="card-head">
+          <h3>社區簡介</h3>
+          <button type="button" role="switch" class="switch" :aria-checked="settings.show_intro" aria-label="顯示社區簡介" @click="(settings.show_intro = !settings.show_intro), touch()" />
+        </div>
+        <p class="hint">開啟後，前台右上角會出現「簡介」按鈕，點開顯示介紹與聯絡方式。</p>
+        <template v-if="settings.show_intro">
+          <div class="field">
+            <label for="s-intro">社區介紹</label>
+            <textarea id="s-intro" v-model="settings.intro" class="input textarea" :class="{ invalid: errors.intro }" rows="4" maxlength="500" placeholder="例：我們是陸府森山的水果團購，每週三、六送貨到管理室。" @input="touch" />
+            <p v-if="errors.intro" class="error" role="alert">{{ errors.intro }}</p>
+          </div>
+          <div class="two">
+            <div class="field">
+              <label for="s-cphone">聯絡電話（選填）</label>
+              <input id="s-cphone" v-model="settings.contact_phone" class="input num" type="tel" maxlength="20" placeholder="0912345678" @input="touch" />
+            </div>
+            <div class="field">
+              <label for="s-cline">LINE ID（選填）</label>
+              <input id="s-cline" v-model="settings.contact_line" class="input" maxlength="40" placeholder="@freshfruit" @input="touch" />
+            </div>
+          </div>
+        </template>
+        <div class="card-head lookup-head">
+          <h3>訂單查詢</h3>
+          <button type="button" role="switch" class="switch" :aria-checked="settings.enable_lookup" aria-label="開放訂單查詢" @click="(settings.enable_lookup = !settings.enable_lookup), touch()" />
+        </div>
+        <p class="hint">
+          開啟後，前台右上角會出現「訂單查詢」按鈕。客人輸入訂單編號＋{{ settings.order_form === 'delivery' ? '訂購人姓名' : '戶別' }}就能查進度；電話、地址會部分遮蔽。
+        </p>
+      </div>
 
       <div class="panel card">
         <div class="card-head">
@@ -728,6 +822,69 @@ async function removeBanner(b) {
 }
 .zone-opt input {
   accent-color: var(--primary);
+}
+.og-preview {
+  display: grid;
+  grid-template-columns: 96px 1fr;
+  gap: 10px;
+  align-items: center;
+  margin: 12px 0 8px;
+  padding: 10px;
+  border-radius: 14px;
+  background: #c8f0a0;
+}
+.og-preview img {
+  width: 96px;
+  aspect-ratio: 1.91;
+  border-radius: 8px;
+  object-fit: cover;
+  background: #fff;
+}
+.og-preview img.logo {
+  object-fit: contain;
+  padding: 4px;
+}
+.og-text {
+  display: grid;
+  min-width: 0;
+  color: #1f1f1f;
+}
+.og-text strong {
+  font-size: 0.85rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.og-text small {
+  font-size: 0.75rem;
+  color: #555;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.og-url {
+  color: #2a6fdb !important;
+}
+.textarea {
+  min-height: 96px;
+  padding: 10px 14px;
+  line-height: 1.5;
+  resize: vertical;
+}
+.lookup-head {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.default-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+.comm-card {
+  flex-wrap: wrap;
 }
 .comm-list {
   list-style: none;

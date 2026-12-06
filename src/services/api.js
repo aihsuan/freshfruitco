@@ -83,6 +83,23 @@ export async function fetchCommunities() {
   return data.map(fromRow)
 }
 
+// 設為首頁預設社區：沒有代號的網址（/）會導到排序第一個啟用中的社區
+export async function setDefaultCommunity(id) {
+  const list = await fetchCommunities()
+  const ordered = [list.find((c) => c.id === id), ...list.filter((c) => c.id !== id)].filter(Boolean)
+  if (!supabase) {
+    const d = db()
+    ordered.forEach((c, i) => (d.communities.find((x) => x.id === c.id).sort_order = i))
+    save()
+    return
+  }
+  for (const [i, c] of ordered.entries()) {
+    if (c.sort_order === i) continue
+    const { error } = await supabase.from('communities').update({ sort_order: i }).eq('id', c.id)
+    if (error) throw error
+  }
+}
+
 // 新增時可帶 copy_from（社區 id）：一併複製該社區的商品設定（顯示、價格、數量；已售從 0 開始）
 export async function saveCommunity(community) {
   // eslint-disable-next-line no-unused-vars
@@ -635,6 +652,42 @@ export async function cancelPendingPayment(orderId, token) {
     return
   }
   await supabase.rpc('cancel_pending_payment', { p_order_id: orderId, p_token: token })
+}
+
+// 前台訂單查詢：訂單編號＋戶別（社區取貨）或訂單編號＋訂購人姓名（宅配）
+// 查不到回傳 null；回傳的電話、地址會遮蔽
+export async function lookupOrder(slug, orderId, identifier) {
+  const norm = (s) => String(s || '').replace(/\s/g, '').toLowerCase()
+  if (!supabase) {
+    await wait(400)
+    const d = db()
+    const c = d.communities.find((x) => x.slug === slug && x.is_active && x.enable_lookup)
+    const id = String(orderId || '').replace(/\s/g, '').toUpperCase()
+    const o = c && d.orders.find((x) => x.id === id && x.community_id === c.id && x.status !== 'awaiting_payment')
+    if (!o || !norm(identifier)) return null
+    const target = o.buyer_name != null || c.order_form === 'delivery' ? o.buyer_name : o.unit
+    if (norm(target) !== norm(identifier)) return null
+    const ph = o.buyer_phone || ''
+    return clone({
+      id: o.id,
+      created_at: o.created_at,
+      status: o.status,
+      payment_status: o.payment_status,
+      payment_label: o.payment_label,
+      delivery_date: o.delivery_date,
+      unit: o.unit,
+      buyer_name: o.buyer_name ?? null,
+      buyer_phone: ph.length >= 7 ? ph.slice(0, 4) + '•'.repeat(ph.length - 7) + ph.slice(-3) : ph ? '•••' : '',
+      ship_area: o.has_recipient ? `${o.recipient_city}${o.recipient_district}` : `${o.buyer_city || ''}${o.buyer_district || ''}`,
+      items: o.items,
+      subtotal: o.subtotal ?? o.total,
+      shipping_fee: o.shipping_fee || 0,
+      total: o.total,
+    })
+  }
+  const { data, error } = await supabase.rpc('lookup_order', { p_slug: slug, p_order_id: orderId, p_identifier: identifier })
+  if (error) throw error
+  return data
 }
 
 // 查 LINE Pay 付款中訂單的結果 → 'placed' | 'cancelled' | 'awaiting'
