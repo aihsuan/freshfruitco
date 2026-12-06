@@ -714,7 +714,7 @@ export async function uploadImage(blob, folder) {
       r.readAsDataURL(blob)
     })
   }
-  const ext = blob.type === 'image/png' ? 'png' : 'webp'
+  const ext = { 'image/png': 'png', 'image/jpeg': 'jpg' }[blob.type] || 'webp'
   const path = `${folder}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`
   const { error } = await supabase.storage.from('media').upload(path, blob, { contentType: blob.type })
   if (error) throw error

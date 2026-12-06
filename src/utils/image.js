@@ -1,6 +1,6 @@
 // 上傳前在瀏覽器裡把圖片裁切 / 縮放成規定尺寸（見 src/config/media.js）
 // mode: 'cover' 置中裁切填滿（商品、Banner）；'contain' 完整縮放、保留透明背景（Logo）
-export async function resizeImage(file, { width, height }, mode = 'cover') {
+export async function resizeImage(file, { width, height, output }, mode = 'cover') {
   if (!file.type.startsWith('image/')) throw new Error('請選擇圖片檔')
   let bitmap = await loadBitmap(file)
   // Logo：先裁掉四周留白，避免字在畫面上變得很小
@@ -34,7 +34,14 @@ export async function resizeImage(file, { width, height }, mode = 'cover') {
   ctx.imageSmoothingQuality = 'high'
   ctx.drawImage(bitmap, sx, sy, sWidth, sHeight, 0, 0, cw, ch)
 
-  const type = mode === 'contain' ? 'image/png' : 'image/webp'
+  // 輸出格式：規格有指定就用指定的（例如分享圖用 JPG），否則 Logo 用 PNG、其他用 WebP
+  const type = output || (mode === 'contain' ? 'image/png' : 'image/webp')
+  if (type === 'image/jpeg') {
+    // JPG 沒有透明，先鋪白底
+    ctx.globalCompositeOperation = 'destination-over'
+    ctx.fillStyle = '#ffffff'
+    ctx.fillRect(0, 0, cw, ch)
+  }
   const blob = await new Promise((r) => canvas.toBlob(r, type, 0.82))
   return { blob, width: cw, height: ch, original: { width: sw, height: sh } }
 }
