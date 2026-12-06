@@ -26,6 +26,18 @@ const groupMargin = computed(() => margin(form.price, form.cost))
 const storeMargin = computed(() => margin(form.store_price, form.cost))
 const shopeeMargin = computed(() => margin(form.shopee_price, form.cost, SHOPEE_FEE_RATE))
 const tone = (m) => (!m ? '' : m.rate < 0 ? 'loss' : m.rate < 0.15 ? 'thin' : 'good')
+// 庫存顯示
+const stockInfo = (p) => {
+  if (p.stock_limit == null) return { text: '未設定數量', tone: 'none' }
+  const left = p.stock_limit - (p.sold || 0)
+  if (left <= 0) return { text: '已售完', tone: 'loss' }
+  return { text: `剩 ${left} / ${p.stock_limit}`, tone: left <= 3 ? 'thin' : 'stock' }
+}
+const formLeft = computed(() => {
+  const n = Number(form.stock_limit)
+  return form.stock_limit === '' || Number.isNaN(n) ? null : n - (form.sold || 0)
+})
+
 const feeLabel = `-${Math.round(SHOPEE_FEE_RATE * 100)}%手續費`
 
 /* 分類 */
@@ -124,6 +136,8 @@ function openForm(p) {
     spec: p?.spec || '',
     price: p?.price ?? '',
     cost: p?.cost ?? '',
+    stock_limit: p?.stock_limit ?? '',
+    sold: p?.sold ?? 0,
     store_price: p?.store_price ?? '',
     shopee_price: p?.shopee_price ?? '',
     category: p?.category ?? categories.value[0]?.id ?? null,
@@ -138,6 +152,9 @@ function validate() {
   if (!form.name.trim()) errors.name = '請輸入商品名稱'
   const price = Number(form.price)
   if (!Number.isInteger(price) || price <= 0) errors.price = '請輸入社區團購價（整數）'
+  const limit = Number(form.stock_limit)
+  if (form.stock_limit === '' || !Number.isInteger(limit) || limit < 0) errors.stock_limit = '請輸入販售數量（整數）'
+  else if (limit < form.sold) errors.stock_limit = `不能少於已售出的 ${form.sold} 份`
   const cost = Number(form.cost)
   if (form.cost === '' || Number.isNaN(cost) || cost < 0) errors.cost = '請輸入進貨成本'
   if (form.store_price !== '' && (!Number.isInteger(Number(form.store_price)) || Number(form.store_price) <= 0))
@@ -156,6 +173,7 @@ async function submit() {
       name: form.name.trim(),
       spec: form.spec.trim(),
       price: Number(form.price),
+      stock_limit: Number(form.stock_limit),
       cost: Math.round(Number(form.cost) * 100) / 100,
       store_price: form.store_price === '' ? null : Number(form.store_price),
       shopee_price: form.shopee_price === '' ? null : Number(form.shopee_price),
@@ -231,6 +249,7 @@ async function remove() {
               </span>
               <span v-else class="m-badge none">未填成本</span>
             </span>
+            <span class="m-badge stock-badge num" :class="stockInfo(p).tone">{{ stockInfo(p).text }}</span>
           </span>
         </button>
         <button
@@ -267,6 +286,15 @@ async function remove() {
             <option :value="null">未分類</option>
             <option v-for="c in categories" :key="c.id" :value="c.id">{{ c.name }}</option>
           </select>
+        </div>
+
+        <div class="field">
+          <label for="p-stock">販售數量 <small>（本期可賣幾份）</small><span class="req" aria-hidden="true">*</span></label>
+          <input id="p-stock" v-model="form.stock_limit" class="input num" :class="{ invalid: errors.stock_limit }" type="number" inputmode="numeric" min="0" step="1" placeholder="20" />
+          <p v-if="errors.stock_limit" class="error" role="alert">{{ errors.stock_limit }}</p>
+          <p v-else class="hint num">
+            已售 {{ form.sold }} 份<template v-if="formLeft !== null">，剩 {{ Math.max(formLeft, 0) }} 份{{ formLeft <= 0 ? '（前台顯示已售完）' : '' }}</template>
+          </p>
         </div>
 
         <fieldset class="price-card">
@@ -532,6 +560,14 @@ label small {
 }
 .m-badge.loss {
   background: #f6dcd8;
+}
+.stock-badge {
+  justify-self: start;
+  margin-top: 4px;
+}
+.m-badge.stock {
+  color: var(--ink-soft);
+  background: var(--sand-1);
 }
 .m-badge.none {
   color: var(--muted);

@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router'
 import { useCartStore } from '../stores/cart'
 import { fetchProducts } from '../services/api'
 import { shareUrl } from '../utils/shareCart'
+import { remainingOf } from '../utils/stock'
 import { FEATURES } from '../config/features'
 import { money } from '../utils/format'
 import PageHeader from '../components/PageHeader.vue'
@@ -35,8 +36,8 @@ async function share() {
 const notice = ref('')
 onMounted(async () => {
   try {
-    const removed = cart.sync(await fetchProducts())
-    if (removed.length) notice.value = `${removed.join('、')} 已下架，已從購物車移除`
+    const notes = cart.sync(await fetchProducts())
+    if (notes.length) notice.value = notes.join('；')
   } catch {
     /* 離線時沿用購物車原本的資料 */
   }
@@ -69,6 +70,7 @@ onMounted(async () => {
               size="lg"
               :qty="line.qty"
               :label="line.product.name"
+              :max="remainingOf(line.product)"
               @increase="cart.add(line.product)"
               @decrease="cart.decrease(line.product.id)"
             />

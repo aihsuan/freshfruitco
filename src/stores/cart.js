@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
 import { computed, ref, watch } from 'vue'
+import { remainingOf } from '../utils/stock'
 
 const KEY = 'ffc-cart-v1'
 
@@ -14,17 +15,20 @@ export const useCartStore = defineStore('cart', () => {
 
   const qtyOf = (id) => items.value[id]?.qty ?? 0
 
+  // 不超過剩餘數量
   function add(product) {
+    const max = remainingOf(product)
     const line = items.value[product.id]
-    if (line) line.qty = Math.min(line.qty + 1, 99)
-    else items.value[product.id] = { product, qty: 1 }
+    if (line) line.qty = Math.min(line.qty + 1, max)
+    else if (max > 0) items.value[product.id] = { product, qty: 1 }
   }
 
   // 加入指定數量（分享連結合併用）
   function addQty(product, qty) {
     const line = items.value[product.id]
-    if (line) line.qty = Math.min(line.qty + qty, 99)
-    else items.value[product.id] = { product, qty: Math.min(qty, 99) }
+    const max = remainingOf(product)
+    if (line) line.qty = Math.min(line.qty + qty, max)
+    else if (max > 0) items.value[product.id] = { product, qty: Math.min(qty, max) }
   }
 
   function decrease(id) {
@@ -38,19 +42,26 @@ export const useCartStore = defineStore('cart', () => {
     items.value = {}
   }
 
-  // 用最新商品資料更新購物車：下架或已刪除的移除，名稱、價格、圖片換成最新
-  // 回傳被移除的商品名稱
+  // 用最新商品資料更新購物車：下架、刪除或售完的移除；超過剩餘數量的調降
+  // 回傳需要提醒的訊息
   function sync(products) {
     const byId = new Map(products.map((p) => [String(p.id), p]))
-    const removed = []
+    const notes = []
     for (const [id, line] of Object.entries(items.value)) {
       const p = byId.get(id)
-      if (!p) {
-        removed.push(line.product.name)
+      const max = p ? remainingOf(p) : 0
+      if (!p || max <= 0) {
+        notes.push(`${line.product.name} ${p ? '已售完' : '已下架'}，已從購物車移除`)
         delete items.value[id]
-      } else line.product = { ...p }
+        continue
+      }
+      line.product = { ...p }
+      if (line.qty > max) {
+        line.qty = max
+        notes.push(`${p.name} 只剩 ${max} 份，數量已調整`)
+      }
     }
-    return removed
+    return notes
   }
 
   return { items, lines, count, total, qtyOf, add, addQty, decrease, clear, sync }

@@ -19,7 +19,7 @@ export async function fetchProducts() {
   }
   const { data, error } = await supabase
     .from('products')
-    .select('id, name, spec, price, category, image_url')
+    .select('id, name, spec, price, category, image_url, stock_limit, sold')
     .eq('is_active', true)
     .order('sort_order')
   if (error) throw error
@@ -44,6 +44,9 @@ export async function saveProduct(product) {
   if (!supabase) {
     await wait(300)
     const list = db().products
+    // eslint-disable-next-line no-unused-vars
+    const { sold, remaining, ...incoming } = product
+    product = incoming
     if (product.id) {
       const i = list.findIndex((p) => p.id === product.id)
       list[i] = { ...list[i], ...product }
@@ -54,7 +57,9 @@ export async function saveProduct(product) {
     save()
     return clone(product)
   }
-  const { id, cost, store_price, shopee_price, ...fields } = product
+  // sold（已售）只由下單時的資料庫函式累加，後台不覆寫
+  // eslint-disable-next-line no-unused-vars
+  const { id, cost, store_price, shopee_price, sold, remaining, product_costs, ...fields } = product
   const q = id ? supabase.from('products').update(fields).eq('id', id) : supabase.from('products').insert(fields)
   const { data, error } = await q.select().single()
   if (error) throw error
@@ -217,6 +222,16 @@ export async function submitOrder(order) {
     await wait(800)
     const d = db()
     const id = 'FF' + String(d.orders.length + 1).padStart(5, '0')
+    for (const i of order.items) {
+      const p = d.products.find((x) => x.id === i.product_id && x.is_active)
+      if (!p) throw new Error('有商品已下架，請回購物車確認')
+      const left = p.stock_limit == null ? Infinity : p.stock_limit - (p.sold || 0)
+      if (i.qty > left) throw new Error(left <= 0 ? `「${p.name}」已售完，請回購物車調整` : `「${p.name}」只剩 ${left} 份，請回購物車調整數量`)
+    }
+    for (const i of order.items) {
+      const p = d.products.find((x) => x.id === i.product_id)
+      p.sold = (p.sold || 0) + i.qty
+    }
     const payment_status = order.payment_method === 'cash' ? 'paid' : 'unpaid'
     d.orders.push({ ...order, id, created_at: new Date().toISOString(), status: 'pending', payment_status })
     save()

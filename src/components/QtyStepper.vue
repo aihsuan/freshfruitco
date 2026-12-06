@@ -5,6 +5,7 @@ defineProps({
   qty: { type: Number, required: true },
   label: { type: String, required: true },
   size: { type: String, default: 'md' }, // md | lg
+  max: { type: Number, default: 99 },
 })
 const emit = defineEmits(['increase', 'decrease'])
 </script>
@@ -17,7 +18,7 @@ const emit = defineEmits(['increase', 'decrease'])
     <Transition name="tick" mode="out-in">
       <span :key="qty" class="qty num" aria-live="polite">{{ qty }}</span>
     </Transition>
-    <button type="button" class="step" :aria-label="`增加 ${label}`" @click="emit('increase')">
+    <button type="button" class="step" :aria-label="`增加 ${label}`" :disabled="qty >= max" @click="emit('increase')">
       <AppIcon name="plus" :size="18" />
     </button>
   </div>
@@ -48,6 +49,10 @@ const emit = defineEmits(['increase', 'decrease'])
   transition:
     transform 140ms var(--ease-out),
     background-color 140ms;
+}
+.step:disabled {
+  opacity: 0.3;
+  cursor: not-allowed;
 }
 .step:active {
   transform: scale(0.88);

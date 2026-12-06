@@ -3,20 +3,23 @@ import { computed } from 'vue'
 import { useCartStore } from '../stores/cart'
 import AppIcon from './AppIcon.vue'
 import QtyStepper from './QtyStepper.vue'
+import { remainingOf } from '../utils/stock'
 
 const props = defineProps({ product: { type: Object, required: true }, closed: Boolean })
 const cart = useCartStore()
 const qty = computed(() => cart.qtyOf(props.product.id))
+const left = computed(() => remainingOf(props.product))
+const soldOut = computed(() => left.value <= 0)
 </script>
 
 <template>
-  <article class="tile" :class="{ picked: qty > 0 }">
+  <article class="tile" :class="{ picked: qty > 0, 'sold-out': soldOut }">
     <div class="photo">
       <img :src="product.image_url" :alt="product.name" width="600" height="600" loading="lazy" decoding="async" />
 
       <Transition name="swap">
         <button
-          v-if="qty === 0 && !closed"
+          v-if="qty === 0 && !closed && !soldOut"
           type="button"
           class="add"
           :aria-label="`加入 ${product.name} 到購物車`"
@@ -26,6 +29,8 @@ const qty = computed(() => cart.qtyOf(props.product.id))
         </button>
       </Transition>
 
+      <span v-if="soldOut" class="flag out">已售完</span>
+      <span v-else-if="product.stock_limit != null && left <= 5" class="flag low num">剩 {{ left }} 份</span>
     </div>
 
     <div class="info">
@@ -42,6 +47,7 @@ const qty = computed(() => cart.qtyOf(props.product.id))
         <QtyStepper
           :qty="Math.max(qty, 1)"
           :label="product.name"
+          :max="left"
           class="stepper"
           @increase="cart.add(product)"
           @decrease="cart.decrease(product.id)"
@@ -78,6 +84,30 @@ const qty = computed(() => cart.qtyOf(props.product.id))
   }
 }
 
+.flag {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+.flag.low {
+  color: var(--primary-ink);
+  background: rgba(252, 249, 243, 0.92);
+}
+.flag.out {
+  color: #fff;
+  background: rgba(58, 46, 38, 0.78);
+}
+.tile.sold-out .photo img {
+  filter: grayscale(0.6) opacity(0.6);
+}
+.tile.sold-out .info {
+  opacity: 0.55;
+}
 .add {
   position: absolute;
   top: 6px;
