@@ -2,9 +2,9 @@
 // 訂單列：點開看明細並變更狀態
 import { computed, ref } from 'vue'
 import { useAdminStore, STATUS, stockOf } from '../../stores/admin'
-import { paymentLabel, PAYMENT_STATUS } from '../../utils/payments'
+import { paymentLabel, PAYMENT_STATUS, PAYMENT_DEFAULTS, normalizePayments } from '../../utils/payments'
 import { fullAddress } from '../../data/twDistricts'
-import { updateOrderPayment, adminCancelOrder, adminUpdateOrderItems } from '../../services/api'
+import { updateOrderPayment, updateOrderMethod, adminCancelOrder, adminUpdateOrderItems } from '../../services/api'
 import BottomSheet from './BottomSheet.vue'
 import QtyStepper from '../../components/QtyStepper.vue'
 import { useToast } from '../useToast'
@@ -38,6 +38,42 @@ async function togglePaid() {
     toast('更新失敗，請再試一次')
   } finally {
     payBusy.value = false
+  }
+}
+
+/* ---------- 更改付款方式 ---------- */
+// LINE Pay 是線上付款，不能在後台改成或改掉；其他方式可以互換（列出該社區開啟中的，加上目前這個）
+const canChangeMethod = computed(() => props.order.payment_method !== 'linepay')
+const methodOptions = computed(() => {
+  const c = store.communities.find((x) => x.id === props.order.community_id)
+  const pm = normalizePayments(c?.payment_methods)
+  return PAYMENT_DEFAULTS.filter((d) => d.id !== 'linepay' && (pm[d.id].enabled || d.id === props.order.payment_method)).map(
+    (d) => ({ id: d.id, label: pm[d.id].label }),
+  )
+})
+const methodOpen = ref(false)
+const methodPick = ref('')
+const methodBusy = ref(false)
+function openMethod() {
+  methodPick.value = props.order.payment_method
+  methodOpen.value = true
+}
+async function saveMethod() {
+  const opt = methodOptions.value.find((m) => m.id === methodPick.value)
+  if (!opt || opt.id === props.order.payment_method) {
+    methodOpen.value = false
+    return
+  }
+  methodBusy.value = true
+  try {
+    await updateOrderMethod(props.order.id, opt.id, opt.label)
+    Object.assign(props.order, { payment_method: opt.id, payment_label: opt.label })
+    methodOpen.value = false
+    toast(`${who()}：付款方式改為「${opt.label}」`)
+  } catch {
+    toast('更新失敗，請再試一次')
+  } finally {
+    methodBusy.value = false
   }
 }
 
@@ -204,7 +240,13 @@ async function advance() {
           </template>
           <div v-else><dt>社區 / 戶別</dt><dd>{{ order.community }} {{ order.unit }}</dd></div>
           <div><dt>出貨日期</dt><dd class="num">{{ order.delivery_date }}</dd></div>
-          <div><dt>付款方式</dt><dd>{{ paymentLabel(order) }}</dd></div>
+          <div>
+            <dt>付款方式</dt>
+            <dd>
+              {{ paymentLabel(order) }}
+              <button v-if="canChangeMethod" type="button" class="pay-toggle" @click="openMethod">更改</button>
+            </dd>
+          </div>
           <div>
             <dt>付款狀態</dt>
             <dd>
@@ -239,6 +281,25 @@ async function advance() {
         </div>
       </div>
     </div>
+    <BottomSheet :open="methodOpen" :title="`更改付款方式 ${order.id}`" @close="methodOpen = false">
+      <div class="method-list" role="radiogroup" aria-label="付款方式">
+        <label v-for="m in methodOptions" :key="m.id" class="method" :class="{ on: methodPick === m.id }">
+          <input v-model="methodPick" type="radio" :name="`pm-${order.id}`" :value="m.id" class="sr-only" />
+          <span class="dot" aria-hidden="true" />
+          {{ m.label }}
+        </label>
+      </div>
+      <p class="hint">
+        <template v-if="order.payment_method === 'monthly' && order.status === 'pending'">改成其他付款方式後再確認訂單，就不會加入月結客戶。</template>
+        <template v-else-if="methodPick === 'monthly' && order.status === 'pending'">改成月結後，確認訂單時會自動加入月結客戶。</template>
+        <template v-else>只改付款方式，付款狀態（{{ PAYMENT_STATUS[payStatus].label }}）不變。</template>
+      </p>
+      <template #footer>
+        <button type="button" class="btn ghost" @click="methodOpen = false">取消</button>
+        <button type="button" class="btn primary" :disabled="methodBusy" @click="saveMethod">{{ methodBusy ? '儲存中…' : '儲存' }}</button>
+      </template>
+    </BottomSheet>
+
     <BottomSheet :open="editOpen" :title="`修改訂單 ${order.id}`" @close="editOpen = false">
       <p class="hint edit-hint">原本的商品沿用下單時的單價；新加入的商品用目前價格。數量調整會同步更新可販售數量。</p>
       <ul class="edit-list">
@@ -367,6 +428,46 @@ async function advance() {
 .unpaid {
   color: var(--danger);
   font-weight: 700;
+}
+.method-list {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.method {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 52px;
+  padding: 0 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  font-weight: 600;
+  cursor: pointer;
+}
+.method.on {
+  border-color: var(--primary);
+  background: var(--sand-1);
+}
+.method .dot {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 2px solid var(--primary);
+  display: grid;
+  place-items: center;
+}
+.method.on .dot::after {
+  content: '';
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--primary);
+}
+.method:has(input:focus-visible) {
+  outline: 3px solid rgba(166, 95, 70, 0.5);
+  outline-offset: 2px;
 }
 .pay-toggle {
   margin-left: 6px;

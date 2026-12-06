@@ -528,6 +528,18 @@ export async function updateOrderPayment(id, payment_status) {
   if (error) throw error
 }
 
+// 後台手動更改付款方式（例如客人改用現金，就不會在確認時變成月結客戶）
+export async function updateOrderMethod(id, payment_method, payment_label) {
+  if (!supabase) {
+    const o = db().orders.find((x) => x.id === id)
+    if (o) Object.assign(o, { payment_method, payment_label })
+    save()
+    return
+  }
+  const { error } = await supabase.from('orders').update({ payment_method, payment_label }).eq('id', id)
+  if (error) throw error
+}
+
 // 示範模式：把訂單保留的數量還給該社區
 function demoRelease(d, o) {
   for (const i of o.items) {
