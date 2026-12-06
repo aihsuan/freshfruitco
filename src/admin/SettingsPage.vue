@@ -1,37 +1,63 @@
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
-import { fetchSettings, saveSettings, fetchBanners, saveBanner, deleteBanner } from '../services/api'
+import { computed, reactive, ref, watch } from 'vue'
+import { fetchBanners, saveBanner, deleteBanner, saveCommunity } from '../services/api'
 import { MEDIA } from '../config/media'
 import { isoDate } from '../data/demoDb'
 import { normalizePayments, PAYMENT_DEFAULTS } from '../utils/payments'
+import { useAdminStore } from '../stores/admin'
 import { useToast } from './useToast'
 import AppIcon from '../components/AppIcon.vue'
 import BottomSheet from './components/BottomSheet.vue'
 import ImageUpload from './components/ImageUpload.vue'
 
 const { toast } = useToast()
+const store = useAdminStore()
+const clone = (v) => JSON.parse(JSON.stringify(v))
+const SLUG_RE = /^[a-z0-9][a-z0-9-]{1,30}$/
+const RESERVED = ['admin', 'cart', 'checkout', 'done', 'assets', 'api']
 
-const settings = reactive({
+const blank = () => ({
+  id: '',
+  name: '',
+  slug: '',
+  is_active: true,
   logo_url: '',
-  community_name: '',
   order_open_at: '',
   order_close_at: '',
   delivery_dates: [],
   payment_methods: normalizePayments(),
 })
-const loaded = ref(false)
+
+// 目前選的社區的設定（表單）
+const settings = reactive(blank())
 const saving = ref(false)
 const dirty = ref(false)
 const errors = reactive({})
 const newDate = ref('')
-
-onMounted(async () => {
-  const [s, b] = await Promise.all([fetchSettings(), fetchBanners()])
-  if (s) Object.assign(settings, s)
-  banners.value = b
-  loaded.value = true
-})
 const touch = () => (dirty.value = true)
+
+watch(
+  () => store.current,
+  (c) => {
+    Object.keys(errors).forEach((k) => delete errors[k])
+    Object.assign(settings, blank(), c ? clone(c) : {})
+    settings.payment_methods = normalizePayments(settings.payment_methods)
+    dirty.value = false
+  },
+  { immediate: true },
+)
+
+const siteUrl = (slug) => `${window.location.origin}/${slug}`
+// 代號欄前面顯示的網域（太長時從前面省略）
+const hostPrefix = `${window.location.host}/`
+async function copyUrl(slug) {
+  try {
+    await navigator.clipboard.writeText(siteUrl(slug))
+    toast('已複製社區網址')
+  } catch {
+    toast('複製失敗，請手動選取')
+  }
+}
 
 // 目前下單狀態
 const orderState = computed(() => {
@@ -63,9 +89,19 @@ function removeDate(d) {
   touch()
 }
 
+function slugError(slug, selfId) {
+  const s = (slug || '').trim().toLowerCase()
+  if (!SLUG_RE.test(s)) return '只能用小寫英文、數字和 -，2～31 個字，開頭不能是 -'
+  if (RESERVED.includes(s)) return '這個代號是系統保留字，請換一個'
+  if (store.communities.some((c) => c.slug === s && c.id !== selfId)) return '這個代號已經有社區使用'
+  return ''
+}
+
 function validate() {
   Object.keys(errors).forEach((k) => delete errors[k])
-  if (!settings.community_name.trim()) errors.community = '請輸入社區名稱'
+  if (!settings.name.trim()) errors.name = '請輸入社區名稱'
+  const se = slugError(settings.slug, settings.id)
+  if (se) errors.slug = se
   if (!settings.order_open_at || !settings.order_close_at) errors.window = '請設定開放與截止時間'
   else if (settings.order_close_at <= settings.order_open_at) errors.window = '截止時間要晚於開放時間'
   if (!settings.delivery_dates.some((d) => d >= today)) errors.dates = '至少要有一個今天以後的出貨日期'
@@ -80,13 +116,19 @@ async function save() {
     toast('有欄位需要修正')
     return
   }
+  const original = store.current
+  if (original && original.slug !== settings.slug.trim().toLowerCase()) {
+    if (!confirm(`網址代號從「${original.slug}」改成「${settings.slug.trim().toLowerCase()}」後，舊的社區網址會失效，已經分享出去的連結要重新傳。確定修改？`)) return
+  }
   saving.value = true
   try {
     const pm = {}
     for (const d of PAYMENT_DEFAULTS) pm[d.id] = { ...settings.payment_methods[d.id], label: settings.payment_methods[d.id].label.trim() }
-    await saveSettings({ ...settings, community_name: settings.community_name.trim(), payment_methods: pm })
+    const saved = await saveCommunity({ ...clone(settings), payment_methods: pm })
+    const i = store.communities.findIndex((c) => c.id === saved.id)
+    if (i >= 0) store.communities[i] = saved
     dirty.value = false
-    toast('團購設定已儲存')
+    toast('社區設定已儲存')
   } catch (e) {
     toast(e.message || '儲存失敗，請再試一次')
   } finally {
@@ -94,13 +136,70 @@ async function save() {
   }
 }
 
-/* Banner 管理（新增、刪除立即生效） */
+/* ---------- 新增社區 ---------- */
+const newOpen = ref(false)
+const creating = ref(false)
+const newForm = reactive({ name: '', slug: '', copy_from: '' })
+const newErrors = reactive({})
+
+function openNew() {
+  Object.assign(newForm, { name: '', slug: '', copy_from: store.current?.id || store.communities[0]?.id || '' })
+  Object.keys(newErrors).forEach((k) => delete newErrors[k])
+  newOpen.value = true
+}
+
+async function createCommunity() {
+  Object.keys(newErrors).forEach((k) => delete newErrors[k])
+  if (!newForm.name.trim()) newErrors.name = '請輸入社區名稱'
+  const se = slugError(newForm.slug, null)
+  if (se) newErrors.slug = se
+  if (Object.keys(newErrors).length) return
+  creating.value = true
+  try {
+    // 從來源社區複製團購設定（開放時間、出貨日期、付款方式、Logo）與商品設定
+    const src = store.communities.find((c) => c.id === newForm.copy_from)
+    const base = src
+      ? {
+          logo_url: src.logo_url,
+          order_open_at: src.order_open_at,
+          order_close_at: src.order_close_at,
+          delivery_dates: [...(src.delivery_dates || [])],
+          payment_methods: clone(src.payment_methods),
+        }
+      : { ...blank(), id: undefined }
+    const saved = await saveCommunity({
+      ...base,
+      name: newForm.name.trim(),
+      slug: newForm.slug.trim().toLowerCase(),
+      is_active: true,
+      copy_from: newForm.copy_from || null,
+    })
+    newOpen.value = false
+    await store.load(true)
+    store.setScope(saved.id)
+    toast(`已新增社區「${saved.name}」`)
+  } catch (e) {
+    newErrors.slug = e.message || '新增失敗，請再試一次'
+  } finally {
+    creating.value = false
+  }
+}
+
+/* ---------- Banner：共用（所有社區）＋本社區專屬，新增刪除立即生效 ---------- */
 const banners = ref([])
+fetchBanners()
+  .then((b) => (banners.value = b))
+  .catch(() => toast('Banner 載入失敗'))
+const sharedBanners = computed(() => banners.value.filter((b) => !b.community_id))
+const ownBanners = computed(() => banners.value.filter((b) => store.current && b.community_id === store.current.id))
+
 const sheetOpen = ref(false)
+const bannerTarget = ref(null) // null＝共用；社區 id＝該社區專屬
 const bannerForm = reactive({ image_url: '', title: '', subtitle: '', alt: '' })
 const bannerError = ref('')
 
-function openBanner() {
+function openBanner(target) {
+  bannerTarget.value = target
   Object.assign(bannerForm, { image_url: '', title: '', subtitle: '', alt: '' })
   bannerError.value = ''
   sheetOpen.value = true
@@ -108,7 +207,7 @@ function openBanner() {
 async function addBanner() {
   if (!bannerForm.image_url) return (bannerError.value = '請上傳 Banner 圖片')
   try {
-    const b = await saveBanner({ ...bannerForm, alt: bannerForm.alt || bannerForm.title })
+    const b = await saveBanner({ ...bannerForm, alt: bannerForm.alt || bannerForm.title, community_id: bannerTarget.value })
     banners.value.push(b)
     sheetOpen.value = false
     toast('Banner 已新增')
@@ -117,7 +216,7 @@ async function addBanner() {
   }
 }
 async function removeBanner(b) {
-  if (!confirm('確定要刪除這張 Banner 嗎？')) return
+  if (!confirm(b.community_id ? '確定要刪除這張社區專屬 Banner 嗎？' : '這是所有社區共用的 Banner，刪除後每個社區都看不到。確定刪除？')) return
   await deleteBanner(b.id)
   banners.value = banners.value.filter((x) => x.id !== b.id)
   toast('Banner 已刪除')
@@ -125,8 +224,57 @@ async function removeBanner(b) {
 </script>
 
 <template>
-  <section v-if="loaded" class="settings">
-    <h2 class="page-title serif">團購設定</h2>
+  <section class="settings">
+    <div class="title-row">
+      <h2 class="page-title serif">團購設定</h2>
+      <button type="button" class="btn primary" @click="openNew"><AppIcon name="plus" :size="18" /> 新增社區</button>
+    </div>
+
+    <!-- 全部社區：列出各社區，選一個來設定 -->
+    <template v-if="!store.current">
+      <p class="hint pick-hint">每個社區有自己的網址、Logo、開放時間、出貨日期與付款方式。選一個社區開始設定，或在最上方切換。</p>
+      <ul class="comm-list">
+        <li v-for="c in store.communities" :key="c.id" class="panel comm-card">
+          <div class="comm-main">
+            <strong>{{ c.name }}</strong>
+            <a :href="siteUrl(c.slug)" target="_blank" rel="noopener" class="comm-url num">{{ siteUrl(c.slug) }}</a>
+          </div>
+          <span class="chip" :class="c.is_active ? 'ok' : 'muted'">{{ c.is_active ? '啟用中' : '已停用' }}</span>
+          <button type="button" class="btn soft" @click="store.setScope(c.id)">設定</button>
+        </li>
+      </ul>
+    </template>
+
+    <!-- 單一社區的設定 -->
+    <template v-else>
+      <div class="panel card">
+        <div class="card-head">
+          <h3>社區資料</h3>
+          <div class="active-toggle">
+            <span class="hint">{{ settings.is_active ? '啟用中' : '已停用' }}</span>
+            <button type="button" role="switch" class="switch" :aria-checked="settings.is_active" aria-label="啟用這個社區" @click="(settings.is_active = !settings.is_active), touch()" />
+          </div>
+        </div>
+        <div class="field">
+          <label for="s-name">社區名稱</label>
+          <input id="s-name" v-model="settings.name" class="input" :class="{ invalid: errors.name }" placeholder="例：幸福社區" @input="touch" />
+          <p v-if="errors.name" class="error" role="alert">{{ errors.name }}</p>
+          <p v-else class="hint">會自動帶入前台訂購表單。</p>
+        </div>
+        <div class="field flush">
+          <label for="s-slug">網址代號</label>
+          <div class="slug-row">
+            <span class="slug-prefix num">{{ hostPrefix }}</span>
+            <input id="s-slug" v-model="settings.slug" class="input num" :class="{ invalid: errors.slug }" placeholder="lufu" autocapitalize="off" spellcheck="false" @input="touch" />
+          </div>
+          <p v-if="errors.slug" class="error" role="alert">{{ errors.slug }}</p>
+          <div v-else-if="store.current" class="url-actions">
+            <a :href="siteUrl(store.current.slug)" target="_blank" rel="noopener" class="comm-url num">{{ siteUrl(store.current.slug) }}</a>
+            <button type="button" class="btn ghost small" @click="copyUrl(store.current.slug)"><AppIcon name="copy" :size="16" /> 複製</button>
+          </div>
+          <p class="hint">停用後，這個社區的網址會顯示「找不到這個社區」，不能下單。</p>
+        </div>
+      </div>
 
     <!-- 開放下單 -->
     <div class="panel card">
@@ -146,16 +294,6 @@ async function removeBanner(b) {
       </div>
       <p v-if="errors.window" class="error" role="alert">{{ errors.window }}</p>
       <p class="hint">時間外前台會顯示「目前未開放下單」，無法加入購物車。</p>
-    </div>
-
-    <!-- 社區名稱 -->
-    <div class="panel card">
-      <div class="field flush">
-        <label for="s-community"><h3>社區名稱</h3></label>
-        <input id="s-community" v-model="settings.community_name" class="input" :class="{ invalid: errors.community }" placeholder="例：幸福社區" @input="touch" />
-        <p v-if="errors.community" class="error" role="alert">{{ errors.community }}</p>
-        <p class="hint">會自動帶入前台訂購表單。</p>
-      </div>
     </div>
 
     <!-- 出貨日期 -->
@@ -210,21 +348,21 @@ async function removeBanner(b) {
 
     <!-- Logo -->
     <div class="panel card">
-      <h3>品牌 Logo</h3>
+      <h3>社區 Logo</h3>
       <div class="logo-box">
         <ImageUpload id="s-logo" v-model="settings.logo_url" :spec="MEDIA.logo" mode="contain" folder="brand" label="上傳 Logo" @update:model-value="touch" />
       </div>
       <button v-if="settings.logo_url" type="button" class="btn ghost small" @click="(settings.logo_url = ''), touch()">移除 Logo，改用文字</button>
     </div>
 
-    <!-- Banner -->
-    <div class="panel card">
-      <div class="card-head">
-        <h3>首頁 Banner</h3>
-        <button type="button" class="btn soft" @click="openBanner"><AppIcon name="plus" :size="18" /> 新增</button>
-      </div>
-      <ul v-if="banners.length" class="banners">
-        <li v-for="b in banners" :key="b.id">
+
+      <div class="panel card">
+        <div class="card-head">
+          <h3>本社區專屬 Banner</h3>
+          <button type="button" class="btn soft" @click="openBanner(store.current.id)"><AppIcon name="plus" :size="18" /> 新增</button>
+        </div>
+      <ul v-if="ownBanners.length" class="banners">
+        <li v-for="b in ownBanners" :key="b.id">
           <img :src="b.image_url" :alt="b.alt || ''" />
           <span class="b-text">
             <strong>{{ b.title || '（無標題，只顯示圖片）' }}</strong>
@@ -233,16 +371,36 @@ async function removeBanner(b) {
           <button type="button" class="icon-del" :aria-label="`刪除 ${b.title || 'Banner'}`" @click="removeBanner(b)"><AppIcon name="trash" :size="18" /></button>
         </li>
       </ul>
-      <p v-else class="hint">尚未上傳 Banner，前台不會顯示輪播。</p>
-      <p class="hint">Banner 新增、刪除會立即生效。</p>
+        <p v-else class="hint">沒有專屬 Banner，前台只顯示共用 Banner。</p>
+      </div>
+
+      <div class="save-bar">
+        <span class="hint">{{ dirty ? '有尚未儲存的變更' : '所有設定已儲存' }}</span>
+        <button type="button" class="btn primary" :disabled="saving || !dirty" @click="save">{{ saving ? '儲存中…' : '儲存設定' }}</button>
+      </div>
+    </template>
+
+    <!-- 共用 Banner（所有社區） -->
+    <div class="panel card shared-banner">
+      <div class="card-head">
+        <h3>共用 Banner <small>（所有社區都會顯示）</small></h3>
+        <button type="button" class="btn soft" @click="openBanner(null)"><AppIcon name="plus" :size="18" /> 新增</button>
+      </div>
+      <ul v-if="sharedBanners.length" class="banners">
+        <li v-for="b in sharedBanners" :key="b.id">
+          <img :src="b.image_url" :alt="b.alt || ''" />
+          <span class="b-text">
+            <strong>{{ b.title || '（無標題，只顯示圖片）' }}</strong>
+            <small v-if="b.subtitle">{{ b.subtitle }}</small>
+          </span>
+          <button type="button" class="icon-del" :aria-label="`刪除 ${b.title || 'Banner'}`" @click="removeBanner(b)"><AppIcon name="trash" :size="18" /></button>
+        </li>
+      </ul>
+      <p v-else class="hint">尚未上傳共用 Banner。</p>
+      <p class="hint">Banner 新增、刪除會立即生效；前台先顯示共用的，再顯示社區專屬的。</p>
     </div>
 
-    <div class="save-bar">
-      <span class="hint">{{ dirty ? '有尚未儲存的變更' : '所有設定已儲存' }}</span>
-      <button type="button" class="btn primary" :disabled="saving || !dirty" @click="save">{{ saving ? '儲存中…' : '儲存設定' }}</button>
-    </div>
-
-    <BottomSheet :open="sheetOpen" title="新增 Banner" @close="sheetOpen = false">
+    <BottomSheet :open="sheetOpen" :title="bannerTarget ? '新增本社區專屬 Banner' : '新增共用 Banner'" @close="sheetOpen = false">
       <div class="field">
         <span class="label">Banner 圖片</span>
         <ImageUpload id="b-img" v-model="bannerForm.image_url" :spec="MEDIA.banner" folder="banners" label="上傳 Banner" />
@@ -264,10 +422,127 @@ async function removeBanner(b) {
         <button type="button" class="btn primary grow" @click="addBanner"><AppIcon name="upload" :size="18" /> 上傳 Banner</button>
       </template>
     </BottomSheet>
+
+    <BottomSheet :open="newOpen" title="新增社區" @close="newOpen = false">
+      <div class="field">
+        <label for="n-name">社區名稱</label>
+        <input id="n-name" v-model="newForm.name" class="input" :class="{ invalid: newErrors.name }" placeholder="例：幸福社區" />
+        <p v-if="newErrors.name" class="error" role="alert">{{ newErrors.name }}</p>
+      </div>
+      <div class="field">
+        <label for="n-slug">網址代號（英文）</label>
+        <div class="slug-row">
+          <span class="slug-prefix num">{{ hostPrefix }}</span>
+          <input id="n-slug" v-model="newForm.slug" class="input num" :class="{ invalid: newErrors.slug }" placeholder="happy" autocapitalize="off" spellcheck="false" />
+        </div>
+        <p v-if="newErrors.slug" class="error" role="alert">{{ newErrors.slug }}</p>
+        <p v-else class="hint">小寫英文、數字和 -，例如 happy、lufu-2。之後可以修改，但舊網址會失效。</p>
+      </div>
+      <div class="field">
+        <label for="n-copy">從哪個社區複製設定</label>
+        <select id="n-copy" v-model="newForm.copy_from" class="input">
+          <option v-for="c in store.communities" :key="c.id" :value="c.id">{{ c.name }}</option>
+          <option value="">不複製（全部重新設定）</option>
+        </select>
+        <p class="hint">會複製開放時間、出貨日期、付款方式、Logo，以及每個商品的顯示、價格、數量（已售從 0 開始）。不複製時，商品預設都不顯示。</p>
+      </div>
+      <template #footer>
+        <button type="button" class="btn primary grow" :disabled="creating" @click="createCommunity">{{ creating ? '建立中…' : '建立社區' }}</button>
+      </template>
+    </BottomSheet>
   </section>
 </template>
 
 <style scoped>
+.title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.title-row .page-title {
+  margin: 12px 0 2px;
+}
+.pick-hint {
+  margin: 0;
+}
+.comm-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+.comm-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+}
+.comm-main {
+  flex: 1;
+  display: grid;
+  min-width: 0;
+}
+.comm-url {
+  font-size: 0.85rem;
+  color: var(--primary-ink);
+  word-break: break-all;
+}
+.active-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.slug-row {
+  display: flex;
+  align-items: center;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  overflow: hidden;
+}
+.slug-row .input {
+  border: 0;
+  box-shadow: none;
+  padding-left: 2px;
+}
+.slug-row .input:focus {
+  box-shadow: none;
+}
+.slug-row:focus-within {
+  border-color: var(--sand-3);
+  box-shadow: var(--ring);
+}
+.slug-prefix {
+  flex: none;
+  max-width: 55%;
+  padding-left: 14px;
+  color: var(--muted);
+  font-size: 0.85rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.url-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.shared-banner h3 small {
+  font-weight: 400;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+@media (min-width: 900px) {
+  .title-row,
+  .pick-hint,
+  .comm-list,
+  .shared-banner {
+    grid-column: 1 / -1;
+  }
+}
 .page-title {
   margin: 12px 0 14px;
   font-size: 1.7rem;

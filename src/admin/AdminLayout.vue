@@ -45,6 +45,15 @@ const tabs = [
       </div>
     </header>
 
+    <!-- 社區切換：訂單、日曆、客戶、團購設定都依這裡選的社區顯示 -->
+    <div class="scope">
+      <label for="scope" class="scope-label">社區</label>
+      <select id="scope" class="scope-select" :value="store.scope" @change="store.setScope($event.target.value)">
+        <option value="all">全部社區</option>
+        <option v-for="c in store.communities" :key="c.id" :value="c.id">{{ c.name }}{{ c.is_active ? '' : '（停用）' }}</option>
+      </select>
+    </div>
+
     <!-- 寬螢幕：上方分頁 -->
     <nav class="tabs-top" aria-label="後台功能">
       <RouterLink v-for="t in tabs" :key="t.to" :to="t.to" class="tab-top">{{ t.label }}</RouterLink>
@@ -153,6 +162,33 @@ const tabs = [
   padding: 0 10px;
   color: var(--muted);
   font-size: 0.85rem;
+}
+.scope {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 1080px;
+  margin: 0 auto;
+  padding: 4px 16px 0;
+}
+.scope-label {
+  flex: none;
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--muted);
+}
+.scope-select {
+  flex: 1;
+  max-width: 320px;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--sand-3);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--ink);
+  cursor: pointer;
 }
 .content {
   max-width: 1080px;

@@ -7,6 +7,7 @@ import { paymentLabel } from '../utils/payments'
 import { loadLastOrder, saveLastOrder, loadPendingPay, clearPendingPay } from '../utils/lastOrder'
 import { confirmLinePay, cancelPendingPayment } from '../services/api'
 import { useCartStore } from '../stores/cart'
+import { useBase } from '../composables/useBase'
 
 const weekday = ['日', '一', '二', '三', '四', '五', '六']
 const dateLabel = (iso) => {
@@ -18,6 +19,7 @@ const dateLabel = (iso) => {
 const route = useRoute()
 const router = useRouter()
 const cart = useCartStore()
+const base = useBase()
 const order = ref(loadLastOrder())
 
 // 狀態：done（完成）、confirming（向 LINE Pay 確認中）、failed（付款失敗）、cancelled（取消付款）
@@ -53,12 +55,12 @@ onMounted(async () => {
       state.value = 'failed'
       message.value = r.message || '付款未完成，訂單未成立'
     }
-    router.replace({ path: '/done' })
+    router.replace({ path: `${base.value}/done` })
   } else if (q.pay === 'cancel') {
     if (pending?.id === oid) await cancelPendingPayment(oid, pending.payment_token)
     clearPendingPay()
     state.value = 'cancelled'
-    router.replace({ path: '/done' })
+    router.replace({ path: `${base.value}/done` })
   }
 })
 
@@ -115,10 +117,10 @@ const lead = computed(() => {
 
     <footer class="dock">
       <template v-if="notPlaced">
-        <button type="button" class="btn-primary" @click="router.replace('/checkout')">回到結帳重新付款</button>
-        <button type="button" class="btn-ghost" @click="router.replace('/cart')">查看購物車</button>
+        <button type="button" class="btn-primary" @click="router.replace(`${base}/checkout`)">回到結帳重新付款</button>
+        <button type="button" class="btn-ghost" @click="router.replace(`${base}/cart`)">查看購物車</button>
       </template>
-      <button v-else-if="state === 'done'" type="button" class="btn-primary" @click="router.replace('/')">繼續選購</button>
+      <button v-else-if="state === 'done'" type="button" class="btn-primary" @click="router.replace(base || '/')">繼續選購</button>
     </footer>
   </div>
 </template>

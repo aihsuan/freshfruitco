@@ -18,13 +18,13 @@ watchEffect(() => document.body.classList.toggle('admin-mode', isAdmin.value))
 onMounted(async () => {
   await router.isReady()
   const pending = loadPendingPay()
-  if (!pending || route.path.startsWith('/admin') || route.path === '/done') return
+  if (!pending || route.path.startsWith('/admin') || route.name === 'done') return
   try {
     const s = await checkPendingPayment(pending.id, pending.payment_token)
     if (s === 'placed') {
       const { payment_token, ...o } = pending
       saveLastOrder({ ...o, payment_status: 'paid' })
-      useCartStore().clear()
+      useCartStore().clearFor(pending.community_slug)
       clearPendingPay()
     } else if (s === 'cancelled') {
       clearPendingPay()
@@ -49,7 +49,7 @@ router.afterEach((to, from) => {
       <Transition :name="transitionName">
         <!-- 商品頁保留狀態與捲動位置，從購物車返回時不重新載入 -->
         <KeepAlive include="ShopPage">
-          <component :is="Component" :key="route.name" class="page" />
+          <component :is="Component" :key="`${route.params.slug}:${route.name}`" class="page" />
         </KeepAlive>
       </Transition>
     </RouterView>

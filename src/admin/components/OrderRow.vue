@@ -1,7 +1,7 @@
 <script setup>
 // 訂單列：點開看明細並變更狀態
 import { computed, ref } from 'vue'
-import { useAdminStore, STATUS } from '../../stores/admin'
+import { useAdminStore, STATUS, stockOf } from '../../stores/admin'
 import { paymentLabel, PAYMENT_STATUS } from '../../utils/payments'
 import { updateOrderPayment, adminCancelOrder, adminUpdateOrderItems } from '../../services/api'
 import BottomSheet from './BottomSheet.vue'
@@ -70,15 +70,18 @@ const saving = ref(false)
 
 const productMap = computed(() => new Map(store.products.map((p) => [String(p.id), p])))
 const addable = computed(() =>
-  store.products.filter((p) => p.is_active && !editLines.value.some((l) => l.product_id === String(p.id))),
+  store.products
+    .filter((p) => p.is_active && !editLines.value.some((l) => l.product_id === String(p.id)))
+    .map((p) => ({ ...p, price: stockOf(p, props.order.community_id).price })),
 )
 const editTotal = computed(() => editLines.value.reduce((s, l) => s + l.price * l.qty, 0))
 // 可加到的上限：原本訂單裡的數量 + 目前剩餘可販售數量
 function maxFor(line) {
   const p = productMap.value.get(line.product_id)
-  if (!p || p.stock_limit == null) return 99
+  const s = stockOf(p, props.order.community_id)
+  if (!p || s.limit == null) return 99
   const orig = props.order.items.find((i) => String(i.product_id) === line.product_id)?.qty || 0
-  return Math.min(99, orig + Math.max(0, p.stock_limit - (p.sold || 0)))
+  return Math.min(99, orig + Math.max(0, s.left))
 }
 
 function openEdit() {
@@ -97,7 +100,7 @@ function decLine(l) {
 function addLine() {
   const p = productMap.value.get(addId.value)
   if (!p) return
-  editLines.value.push({ product_id: String(p.id), name: p.name, price: p.price, qty: 1 })
+  editLines.value.push({ product_id: String(p.id), name: p.name, price: stockOf(p, props.order.community_id).price, qty: 1 })
   addId.value = ''
 }
 async function saveEdit() {
@@ -153,7 +156,10 @@ async function advance() {
     <button type="button" class="summary" :aria-expanded="open" @click="open = !open">
       <span class="who">
         <!-- 沒有留姓名時，以戶別當主要辨識 -->
-        <strong>{{ order.customer_name || order.unit }}</strong>
+        <strong>
+          {{ order.customer_name || order.unit }}
+          <span v-if="store.scope === 'all' && store.communities.length > 1" class="comm">{{ store.communityName(order.community_id) || order.community }}</span>
+        </strong>
         <small v-if="meta === 'time'" class="num">
           {{ time(order.created_at) }}{{ order.customer_name ? ` · ${order.unit}` : '' }}
           <span v-if="payStatus === 'unpaid'" class="unpaid"> · 待付款</span>
@@ -300,6 +306,16 @@ async function advance() {
 }
 .grow {
   flex: 1;
+}
+.comm {
+  margin-left: 6px;
+  padding: 1px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--sand-1);
+  color: var(--ink-soft);
+  font-size: 0.72rem;
+  font-weight: 500;
+  vertical-align: 2px;
 }
 .unpaid {
   color: var(--danger);

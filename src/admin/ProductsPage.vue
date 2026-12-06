@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
-import { useAdminStore } from '../stores/admin'
+import { useAdminStore, stockOf } from '../stores/admin'
 import { saveProduct, deleteProduct, fetchCategories, saveCategory, deleteCategory } from '../services/api'
 import { MEDIA } from '../config/media'
 import { SHOPEE_FEE_RATE, margin, marginText } from '../config/pricing'
@@ -26,17 +26,20 @@ const groupMargin = computed(() => margin(form.price, form.cost))
 const storeMargin = computed(() => margin(form.store_price, form.cost))
 const shopeeMargin = computed(() => margin(form.shopee_price, form.cost, SHOPEE_FEE_RATE))
 const tone = (m) => (!m ? '' : m.rate < 0 ? 'loss' : m.rate < 0.15 ? 'thin' : 'good')
-// 庫存顯示
+// 列表：選了單一社區時顯示該社區的價格與剩餘數量；全部社區時顯示上架到幾個社區
+const scopeId = computed(() => (store.scope === 'all' ? null : store.scope))
+const priceIn = (p) => (scopeId.value ? stockOf(p, scopeId.value).price : p.price)
 const stockInfo = (p) => {
-  if (p.stock_limit == null) return { text: '未設定數量', tone: 'none' }
-  const left = p.stock_limit - (p.sold || 0)
-  if (left <= 0) return { text: '已售完', tone: 'loss' }
-  return { text: `剩 ${left} / ${p.stock_limit}`, tone: left <= 3 ? 'thin' : 'stock' }
+  if (!scopeId.value) {
+    const n = store.communities.filter((c) => p.communities?.[c.id]?.is_visible).length
+    return { text: `${n} / ${store.communities.length} 個社區顯示`, tone: n ? 'stock' : 'none' }
+  }
+  const st = stockOf(p, scopeId.value)
+  if (!st.visible) return { text: '此社區不顯示', tone: 'none' }
+  if (st.limit == null) return { text: '未設定數量', tone: 'none' }
+  if (st.left <= 0) return { text: '已售完', tone: 'loss' }
+  return { text: `剩 ${st.left} / ${st.limit}`, tone: st.left <= 3 ? 'thin' : 'stock' }
 }
-const formLeft = computed(() => {
-  const n = Number(form.stock_limit)
-  return form.stock_limit === '' || Number.isNaN(n) ? null : n - (form.sold || 0)
-})
 
 const feeLabel = `-${Math.round(SHOPEE_FEE_RATE * 100)}%手續費`
 
@@ -137,13 +140,37 @@ function openForm(p) {
     price: p?.price ?? '',
     cost: p?.cost ?? '',
     stock_limit: p?.stock_limit ?? '',
-    sold: p?.sold ?? 0,
     store_price: p?.store_price ?? '',
     shopee_price: p?.shopee_price ?? '',
     category: p?.category ?? categories.value[0]?.id ?? null,
     is_active: p?.is_active ?? true,
   })
+  // 各社區：新增商品時預設全部勾選顯示；價格、數量留空＝沿用預設
+  commRows.value = store.communities.map((c) => {
+    const cp = p?.communities?.[c.id]
+    return {
+      community_id: c.id,
+      name: c.name,
+      is_visible: p ? !!cp?.is_visible : true,
+      price: cp?.price ?? '',
+      stock_limit: cp?.stock_limit ?? '',
+      sold: cp?.sold || 0,
+    }
+  })
   sheetOpen.value = true
+}
+
+/* 各社區設定 */
+const commRows = ref([])
+const effPrice = (row) => (row.price === '' || row.price == null ? Number(form.price) || 0 : Number(row.price))
+const effLimit = (row) => (row.stock_limit === '' || row.stock_limit == null ? Number(form.stock_limit) : Number(row.stock_limit))
+function applyAll(field) {
+  // 清空各社區的自訂值＝全部沿用上面的預設
+  for (const row of commRows.value) row[field] = ''
+  toast(field === 'price' ? '各社區價格已改為沿用預設團購價' : '各社區數量已改為沿用預設數量')
+}
+function setAllVisible(v) {
+  for (const row of commRows.value) row.is_visible = v
 }
 
 function validate() {
@@ -151,10 +178,14 @@ function validate() {
   if (!form.image_url) errors.image_url = '請上傳商品圖片'
   if (!form.name.trim()) errors.name = '請輸入商品名稱'
   const price = Number(form.price)
-  if (!Number.isInteger(price) || price <= 0) errors.price = '請輸入社區團購價（整數）'
+  if (!Number.isInteger(price) || price <= 0) errors.price = '請輸入預設團購價（整數）'
   const limit = Number(form.stock_limit)
-  if (form.stock_limit === '' || !Number.isInteger(limit) || limit < 0) errors.stock_limit = '請輸入販售數量（整數）'
-  else if (limit < form.sold) errors.stock_limit = `不能少於已售出的 ${form.sold} 份`
+  if (form.stock_limit === '' || !Number.isInteger(limit) || limit < 0) errors.stock_limit = '請輸入預設販售數量（整數）'
+  for (const row of commRows.value) {
+    if (row.price !== '' && (!Number.isInteger(Number(row.price)) || Number(row.price) <= 0)) errors['cp_' + row.community_id] = `${row.name}：價格要是正整數`
+    else if (row.stock_limit !== '' && (!Number.isInteger(Number(row.stock_limit)) || Number(row.stock_limit) < 0)) errors['cp_' + row.community_id] = `${row.name}：數量要是整數`
+    else if (!errors.stock_limit && effLimit(row) < row.sold) errors['cp_' + row.community_id] = `${row.name}：數量不能少於已售出的 ${row.sold} 份`
+  }
   const cost = Number(form.cost)
   if (form.cost === '' || Number.isNaN(cost) || cost < 0) errors.cost = '請輸入進貨成本'
   if (form.store_price !== '' && (!Number.isInteger(Number(form.store_price)) || Number(form.store_price) <= 0))
@@ -179,7 +210,13 @@ async function submit() {
       shopee_price: form.shopee_price === '' ? null : Number(form.shopee_price),
     }
     if (!payload.id) delete payload.id
-    const saved = await saveProduct(payload)
+    const comms = commRows.value.map((row) => ({
+      community_id: row.community_id,
+      is_visible: row.is_visible,
+      price: row.price === '' ? null : Number(row.price),
+      stock_limit: row.stock_limit === '' ? null : Number(row.stock_limit),
+    }))
+    const saved = await saveProduct(payload, comms)
     const i = store.products.findIndex((p) => p.id === saved.id)
     if (i >= 0) store.products[i] = saved
     else store.products.push(saved)
@@ -243,9 +280,9 @@ async function remove() {
             <strong>{{ p.name }}</strong>
             <small>{{ catLabel[p.category] || '未分類' }} · {{ p.spec || '未填規格' }}</small>
             <span class="price-row">
-              <span class="price serif num">${{ p.price.toLocaleString('zh-TW') }}</span>
-              <span v-if="margin(p.price, p.cost)" class="m-badge num" :class="tone(margin(p.price, p.cost))">
-                毛利 {{ (margin(p.price, p.cost).rate * 100).toFixed(1) }}%
+              <span class="price serif num">${{ priceIn(p).toLocaleString('zh-TW') }}</span>
+              <span v-if="margin(priceIn(p), p.cost)" class="m-badge num" :class="tone(margin(priceIn(p), p.cost))">
+                毛利 {{ (margin(priceIn(p), p.cost).rate * 100).toFixed(1) }}%
               </span>
               <span v-else class="m-badge none">未填成本</span>
             </span>
@@ -289,24 +326,22 @@ async function remove() {
         </div>
 
         <div class="field">
-          <label for="p-stock">販售數量 <small>（本期可賣幾份）</small><span class="req" aria-hidden="true">*</span></label>
+          <label for="p-stock">預設販售數量 <small>（每個社區本期可賣幾份）</small><span class="req" aria-hidden="true">*</span></label>
           <input id="p-stock" v-model="form.stock_limit" class="input num" :class="{ invalid: errors.stock_limit }" type="number" inputmode="numeric" min="0" step="1" placeholder="20" />
           <p v-if="errors.stock_limit" class="error" role="alert">{{ errors.stock_limit }}</p>
-          <p v-else class="hint num">
-            已售 {{ form.sold }} 份<template v-if="formLeft !== null">，剩 {{ Math.max(formLeft, 0) }} 份{{ formLeft <= 0 ? '（前台顯示已售完）' : '' }}</template>
-          </p>
+          <p v-else class="hint">各社區沒有另外設定數量時用這個；已售數量各社區分開計算。</p>
         </div>
 
         <fieldset class="price-card">
           <legend>價格</legend>
-          <p class="private-note">只有「社區團購價」會顯示在前台；成本、店內售價、蝦皮售價只在後台試算用。</p>
+          <p class="private-note">前台顯示的是各社區的團購價（沒另外設定就用預設團購價）；成本、店內售價、蝦皮售價只在後台試算用。</p>
           <div class="field">
             <label for="p-cost">進貨成本（每單位）<span class="req" aria-hidden="true">*</span></label>
             <input id="p-cost" v-model="form.cost" class="input num" :class="{ invalid: errors.cost }" type="number" inputmode="decimal" min="0" step="0.01" placeholder="39.2" />
             <p v-if="errors.cost" class="error" role="alert">{{ errors.cost }}</p>
           </div>
           <div class="field group-price">
-            <label for="p-price">社區團購價 <small>（前台顯示）</small><span class="req" aria-hidden="true">*</span></label>
+            <label for="p-price">預設團購價 <small>（前台顯示）</small><span class="req" aria-hidden="true">*</span></label>
             <input id="p-price" v-model="form.price" class="input num" :class="{ invalid: errors.price }" type="number" inputmode="numeric" min="1" step="1" placeholder="45" />
             <p v-if="errors.price" class="error" role="alert">{{ errors.price }}</p>
             <p v-else-if="groupMargin" class="m-text num" :class="tone(groupMargin)" aria-live="polite">{{ marginText(groupMargin) }}</p>
@@ -327,8 +362,34 @@ async function remove() {
           </div>
         </fieldset>
 
+        <fieldset class="price-card comm-card">
+          <legend>各社區設定</legend>
+          <p class="private-note">勾選要在哪些社區顯示。價格、數量留空就沿用上面的預設值。</p>
+          <div class="comm-tools">
+            <button type="button" class="link-btn" @click="setAllVisible(true)">全部顯示</button>
+            <button type="button" class="link-btn" @click="setAllVisible(false)">全部隱藏</button>
+            <button type="button" class="link-btn" @click="applyAll('price')">價格全部用預設</button>
+            <button type="button" class="link-btn" @click="applyAll('stock_limit')">數量全部用預設</button>
+          </div>
+          <div class="comm-head" aria-hidden="true"><span>社區</span><span>團購價</span><span>數量</span></div>
+          <div v-for="row in commRows" :key="row.community_id" class="comm-row" :class="{ hidden: !row.is_visible }">
+            <label class="comm-name">
+              <input v-model="row.is_visible" type="checkbox" />
+              <span>{{ row.name }}</span>
+            </label>
+            <input v-model="row.price" class="input num small-in" type="number" inputmode="numeric" min="1" step="1" :placeholder="String(form.price || '預設')" :aria-label="`${row.name} 團購價`" />
+            <input v-model="row.stock_limit" class="input num small-in" type="number" inputmode="numeric" min="0" step="1" :placeholder="String(form.stock_limit || '預設')" :aria-label="`${row.name} 販售數量`" />
+            <p class="comm-meta num">
+              已售 {{ row.sold }}<template v-if="!Number.isNaN(effLimit(row)) && form.stock_limit !== ''">，剩 {{ Math.max(effLimit(row) - row.sold, 0) }}</template>
+              <template v-if="margin(effPrice(row), form.cost)"> · 毛利 {{ (margin(effPrice(row), form.cost).rate * 100).toFixed(1) }}%</template>
+            </p>
+            <p v-if="errors['cp_' + row.community_id]" class="error comm-err" role="alert">{{ errors['cp_' + row.community_id] }}</p>
+          </div>
+          <p v-if="!commRows.length" class="hint">還沒有社區，請先到「團購設定」新增社區。</p>
+        </fieldset>
+
         <div class="field row-switch">
-          <span class="label">上架販售</span>
+          <span class="label">上架販售（所有社區的總開關）</span>
           <button type="button" role="switch" class="switch" :aria-checked="form.is_active" aria-label="上架販售" @click="form.is_active = !form.is_active" />
         </div>
       </form>
@@ -500,6 +561,67 @@ async function remove() {
   opacity: 0.5;
 }
 
+.comm-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin-bottom: 8px;
+}
+.link-btn {
+  min-height: 32px;
+  color: var(--primary-ink);
+  font-size: 0.85rem;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.comm-head,
+.comm-row {
+  display: grid;
+  grid-template-columns: 1fr 84px 70px;
+  gap: 8px;
+  align-items: center;
+}
+.comm-head {
+  font-size: 0.78rem;
+  color: var(--muted);
+  padding-bottom: 4px;
+}
+.comm-row {
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+.comm-row.hidden .comm-name span,
+.comm-row.hidden .small-in {
+  opacity: 0.45;
+}
+.comm-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.comm-name input {
+  width: 20px;
+  height: 20px;
+  accent-color: var(--primary);
+}
+.small-in {
+  min-height: 40px;
+  padding: 0 8px;
+}
+.comm-meta {
+  grid-column: 1 / -1;
+  margin: -2px 0 0 28px;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+.comm-err {
+  grid-column: 1 / -1;
+  margin-left: 28px;
+}
 .price-card {
   margin: 0 0 16px;
   padding: 14px 14px 2px;

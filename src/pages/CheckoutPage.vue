@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router'
 import { useCartStore } from '../stores/cart'
 import { useCommunity } from '../composables/useCommunity'
 import { useSiteStore } from '../stores/site'
+import { useBase } from '../composables/useBase'
 import { normalizePayments, PAYMENT_DEFAULTS } from '../utils/payments'
 import { FEATURES } from '../config/features'
 import { submitOrder, startLinePay, cancelPendingPayment } from '../services/api'
@@ -16,6 +17,8 @@ const cart = useCartStore()
 const router = useRouter()
 const community = useCommunity()
 const site = useSiteStore()
+const base = useBase()
+site.load(String(router.currentRoute.value.params.slug))
 
 const PROFILE_KEY = 'ffc-profile-v1'
 const saved = JSON.parse(localStorage.getItem(PROFILE_KEY) || '{}')
@@ -86,6 +89,7 @@ async function submit() {
   submitError.value = ''
   try {
     const order = {
+      community_slug: site.community?.slug || String(router.currentRoute.value.params.slug),
       community: community.value,
       customer_name: FEATURES.collectName ? form.name.trim() : '',
       unit: form.unit.trim(),
@@ -116,7 +120,7 @@ async function submit() {
       savePendingPay({ ...saved, payment_token: res.payment_token })
       paying.value = true
       try {
-        const pay = await startLinePay(res.id)
+        const pay = await startLinePay(res.id, window.location.origin + base.value)
         if (pay.paymentUrl) {
           window.location.href = pay.paymentUrl
           return
@@ -132,7 +136,7 @@ async function submit() {
 
     saveLastOrder(saved)
     cart.clear()
-    router.replace('/done')
+    router.replace(`${base.value}/done`)
   } catch (e) {
     // 資料庫回傳的中文原因（例如商品已下架、未開放下單）直接顯示；其他錯誤顯示通用訊息
     submitError.value = /[\u4e00-\u9fff]/.test(e?.message || '') ? e.message : '訂單送出失敗，請檢查網路後再試一次'
@@ -144,7 +148,7 @@ async function submit() {
 
 <template>
   <div>
-    <PageHeader title="訂購資訊" back="/cart" />
+    <PageHeader title="訂購資訊" :back="`${base}/cart`" />
 
     <form class="scroll" novalidate @submit.prevent="submit">
       <div class="field">

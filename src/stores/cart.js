@@ -2,12 +2,40 @@ import { defineStore } from 'pinia'
 import { computed, ref, watch } from 'vue'
 import { remainingOf } from '../utils/stock'
 
-const KEY = 'ffc-cart-v1'
+// 每個社區各自一台購物車（價格、商品都可能不同）
+const keyOf = (slug) => `ffc-cart-v2:${slug}`
+const read = (slug) => {
+  try {
+    return JSON.parse(localStorage.getItem(keyOf(slug)) || '{}')
+  } catch {
+    return {}
+  }
+}
 
 export const useCartStore = defineStore('cart', () => {
+  const slug = ref('')
   // { [productId]: { product, qty } }
-  const items = ref(JSON.parse(localStorage.getItem(KEY) || '{}'))
-  watch(items, (v) => localStorage.setItem(KEY, JSON.stringify(v)), { deep: true })
+  const items = ref({})
+  watch(
+    items,
+    (v) => {
+      if (slug.value) localStorage.setItem(keyOf(slug.value), JSON.stringify(v))
+    },
+    { deep: true },
+  )
+
+  // 切換到某個社區的購物車
+  function use(s) {
+    if (!s || s === slug.value) return
+    slug.value = s
+    items.value = read(s)
+  }
+
+  // 清空指定社區的購物車（LINE Pay 在別的瀏覽器付款成功時用）
+  function clearFor(s) {
+    if (s === slug.value) items.value = {}
+    else localStorage.removeItem(keyOf(s))
+  }
 
   const lines = computed(() => Object.values(items.value))
   const count = computed(() => lines.value.reduce((n, l) => n + l.qty, 0))
@@ -68,5 +96,5 @@ export const useCartStore = defineStore('cart', () => {
     return notes
   }
 
-  return { items, lines, count, total, qtyOf, add, addQty, decrease, remove, clear, sync }
+  return { slug, items, lines, count, total, qtyOf, add, addQty, decrease, remove, clear, clearFor, sync, use }
 })

@@ -2,7 +2,8 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useCartStore } from '../stores/cart'
-import { fetchBanners, fetchCategories, fetchProducts } from '../services/api'
+import { fetchCategories } from '../services/api'
+import { useBase } from '../composables/useBase'
 import { useSiteStore } from '../stores/site'
 import { MEDIA } from '../config/media'
 import { decodeCart } from '../utils/shareCart'
@@ -16,17 +17,18 @@ const cart = useCartStore()
 const route = useRoute()
 const router = useRouter()
 
-const products = ref([])
+const base = useBase()
+const site = useSiteStore()
+// 商品、Banner、設定都來自目前社區（網址代號）
+const products = computed(() => site.products)
+const banners = computed(() => site.banners)
 const allCategories = ref([])
-const banners = ref([])
-const loading = ref(true)
-const error = ref('')
+const loading = computed(() => site.loading)
+const error = computed(() => site.error)
 const active = ref('all')
 const keyword = ref('')
-const site = useSiteStore()
-site.load()
 const logoFailed = ref(false)
-const logoUrl = computed(() => (logoFailed.value ? '' : site.settings?.logo_url || ''))
+const logoUrl = computed(() => (logoFailed.value ? '' : site.community?.logo_url || ''))
 const closed = computed(() => site.orderState !== 'open')
 
 // 分類：只顯示「有上架商品」的分類
@@ -50,28 +52,23 @@ const visible = computed(() => {
   )
 })
 
-async function load() {
-  loading.value = true
-  error.value = ''
-  try {
-    const [p, b, c] = await Promise.all([
-      fetchProducts(),
-      fetchBanners().catch(() => []),
-      fetchCategories().catch(() => []),
-    ])
-    products.value = p
-    banners.value = b
-    allCategories.value = c
+async function load(force = false) {
+  const [c] = await Promise.all([fetchCategories().catch(() => []), site.load(String(route.params.slug), force)])
+  allCategories.value = c
+  if (site.community) {
     applyQuery()
-    cart.sync(p)
+    cart.sync(site.products)
     readSharedCart()
-  } catch (e) {
-    error.value = '商品載入失敗，請稍後再試'
-  } finally {
-    loading.value = false
   }
 }
-onMounted(load)
+onMounted(() => load(true))
+// 同一個分頁換社區網址時重新載入
+watch(
+  () => route.params.slug,
+  (s, old) => {
+    if (s && s !== old && route.name === 'shop') load(true)
+  },
+)
 
 
 // 家人分享的購物車連結 ?cart=...：先列出內容，確認後才加入
@@ -138,7 +135,7 @@ watch(
           />
           <span v-else class="serif">Fresh<em>Fruit</em></span>
         </h1>
-        <button type="button" class="cart-btn" :aria-label="`購物車，${cart.count} 件`" @click="router.push('/cart')">
+        <button type="button" class="cart-btn" :aria-label="`購物車，${cart.count} 件`" @click="router.push(`${base}/cart`)">
           <AppIcon name="bag" :size="28" />
           <Transition name="pop">
             <span v-if="cart.count" :key="cart.count" class="badge num">{{ cart.count }}</span>
@@ -196,9 +193,13 @@ watch(
         「{{ keyword }}」共 {{ visible.length }} 項商品
       </p>
 
-      <p v-if="error" class="state" role="alert">
+      <div v-if="site.notFound" class="state" role="alert">
+        <p>找不到這個社區，請確認網址是否正確。</p>
+      </div>
+
+      <p v-else-if="error" class="state" role="alert">
         {{ error }}
-        <button type="button" class="retry" @click="load">重新載入</button>
+        <button type="button" class="retry" @click="load(true)">重新載入</button>
       </p>
 
       <ul v-else-if="loading" class="grid" aria-busy="true" aria-label="商品載入中">
@@ -244,7 +245,7 @@ watch(
         class="btn-primary cart-cta"
         :class="{ bump }"
         :disabled="cart.count === 0 || closed"
-        @click="router.push('/cart')"
+        @click="router.push(`${base}/cart`)"
         @animationend="bump = false"
       >
         <template v-if="cart.count > 0">

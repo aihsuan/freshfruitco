@@ -1,5 +1,5 @@
 // LINE Pay：建立付款請求，回傳付款網址
-// 呼叫：POST { order_id, return_base }  →  { paymentUrl } 或 { paid: true }
+// 呼叫：POST { order_id, return_base（社區網址，例如 https://網址/lufu） }  →  { paymentUrl } 或 { paid: true }
 // 需要的 Secrets（Supabase → Edge Functions → Secrets）：
 //   LINEPAY_CHANNEL_ID、LINEPAY_CHANNEL_SECRET、LINEPAY_ENV（sandbox 或 production）、
 //   ALLOWED_ORIGINS（允許付款後導回的網站，逗號分隔，例如 https://xxx.workers.dev,http://localhost:5173）
@@ -58,7 +58,15 @@ Deno.serve(async (req) => {
   try {
     const { order_id, return_base } = await req.json()
     if (!order_id || typeof order_id !== 'string') return json({ error: '缺少訂單編號' }, 400, origin)
-    if (!allowed.includes(return_base)) return json({ error: '不允許的網站來源' }, 400, origin)
+    // return_base 可以帶社區路徑（例如 https://網址/lufu），只比對網域部分
+    let base = ''
+    try {
+      const u = new URL(String(return_base))
+      if (!allowed.includes(u.origin)) return json({ error: '不允許的網站來源' }, 400, origin)
+      base = u.origin + u.pathname.replace(/\/+$/, '')
+    } catch {
+      return json({ error: '不允許的網站來源' }, 400, origin)
+    }
     if (!env('LINEPAY_CHANNEL_ID') || !env('LINEPAY_CHANNEL_SECRET')) return json({ error: 'LINE Pay 尚未設定' }, 500, origin)
 
     const db = createClient(env('SUPABASE_URL'), env('SUPABASE_SERVICE_ROLE_KEY'))
@@ -83,8 +91,8 @@ Deno.serve(async (req) => {
       orderId: ref,
       packages: [{ id: '1', amount: o.total, name: o.community || 'FreshFruit', products }],
       redirectUrls: {
-        confirmUrl: `${return_base}/done?pay=linepay&oid=${encodeURIComponent(o.id)}`,
-        cancelUrl: `${return_base}/done?pay=cancel&oid=${encodeURIComponent(o.id)}`,
+        confirmUrl: `${base}/done?pay=linepay&oid=${encodeURIComponent(o.id)}`,
+        cancelUrl: `${base}/done?pay=cancel&oid=${encodeURIComponent(o.id)}`,
       },
     })
     if (result.returnCode !== '0000') {

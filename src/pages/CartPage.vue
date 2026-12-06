@@ -1,8 +1,9 @@
 <script setup>
 import { nextTick, onMounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useCartStore } from '../stores/cart'
-import { fetchProducts } from '../services/api'
+import { useSiteStore } from '../stores/site'
+import { useBase } from '../composables/useBase'
 import { shareUrl } from '../utils/shareCart'
 import { remainingOf } from '../utils/stock'
 import { FEATURES } from '../config/features'
@@ -13,6 +14,9 @@ import AppIcon from '../components/AppIcon.vue'
 
 const cart = useCartStore()
 const router = useRouter()
+const route = useRoute()
+const base = useBase()
+const site = useSiteStore()
 
 // 分享購物車給家人：手機用系統分享選單，電腦則複製連結
 const shareMsg = ref('')
@@ -60,7 +64,9 @@ function onDecrease(line) {
 const notice = ref('')
 onMounted(async () => {
   try {
-    const notes = cart.sync(await fetchProducts())
+    await site.load(String(route.params.slug))
+    if (!site.community) return
+    const notes = cart.sync(site.products)
     if (notes.length) notice.value = notes.join('；')
   } catch {
     /* 離線時沿用購物車原本的資料 */
@@ -70,7 +76,7 @@ onMounted(async () => {
 
 <template>
   <div>
-    <PageHeader title="購物車" back="/" />
+    <PageHeader title="購物車" :back="base || '/'" />
 
     <div class="scroll">
       <p v-if="notice" class="notice" role="status">{{ notice }}</p>
@@ -108,7 +114,7 @@ onMounted(async () => {
       <div v-else class="empty">
         <div class="empty-icon"><AppIcon name="bag" :size="36" /></div>
         <p>購物車還是空的</p>
-        <button type="button" class="link-btn" @click="router.push('/')">去逛逛當季水果</button>
+        <button type="button" class="link-btn" @click="router.push(base || '/')">去逛逛當季水果</button>
       </div>
     </div>
 
@@ -143,7 +149,7 @@ onMounted(async () => {
           <strong class="num">{{ money(cart.total) }}</strong>
         </span>
       </div>
-      <button type="button" class="btn-primary" @click="router.push('/checkout')">
+      <button type="button" class="btn-primary" @click="router.push(`${base}/checkout`)">
         去結帳 <AppIcon name="arrow-right" />
       </button>
     </footer>

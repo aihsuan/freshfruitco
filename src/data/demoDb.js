@@ -4,7 +4,7 @@ import { demoProducts, defaultCategories } from './products'
 import { demoBanners } from './banners'
 import { normalizePayments } from '../utils/payments'
 
-const KEY = 'ffc-demo-db-v1'
+const KEY = 'ffc-demo-db-v2' // v2：多社區
 
 export const pad = (n) => String(n).padStart(2, '0')
 export const isoDate = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
@@ -117,14 +117,51 @@ export function toLocalInput(d) {
   return `${isoDate(d)}T${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
 
+// 示範社區：陸府（lufu）與幸福（happy）
+function seedCommunities() {
+  const base = defaultSettings()
+  const mk = (id, slug, name, i) => ({
+    id,
+    slug,
+    name,
+    logo_url: '',
+    order_open_at: base.order_open_at,
+    order_close_at: base.order_close_at,
+    delivery_dates: [...base.delivery_dates],
+    payment_methods: normalizePayments({ cash: { enabled: true }, linepay: { enabled: true } }),
+    is_active: true,
+    sort_order: i,
+  })
+  return [mk('c-lufu', 'lufu', '示例社區', 0), mk('c-happy', 'happy', '幸福社區', 1)]
+}
+
 function seed() {
-  const products = demoProducts.map((p, i) => ({ ...p, is_active: true, sort_order: i }))
+  const products = demoProducts.map((p, i) => ({ ...p, is_active: true, sort_order: i, stock_limit: null }))
+  const communities = seedCommunities()
+  // 幸福社區：芒果不上架、葡萄特價
+  const community_products = []
+  for (const c of communities)
+    for (const p of products)
+      community_products.push({
+        community_id: c.id,
+        product_id: p.id,
+        is_visible: !(c.slug === 'happy' && p.id === 'p7'),
+        price: c.slug === 'happy' && p.id === 'p2' ? 620 : null,
+        stock_limit: null,
+        sold: 0,
+      })
+  const orders = seedOrders(products).map((o, i) => ({
+    ...o,
+    community_id: i % 4 === 3 ? 'c-happy' : 'c-lufu',
+    community: i % 4 === 3 ? '幸福社區' : '示例社區',
+  }))
   return {
     products,
     categories: defaultCategories.map((c) => ({ ...c })),
-    banners: demoBanners.map((b, i) => ({ ...b, sort_order: i })),
-    settings: defaultSettings(),
-    orders: seedOrders(products),
+    banners: demoBanners.map((b, i) => ({ ...b, sort_order: i, community_id: null })),
+    communities,
+    community_products,
+    orders,
   }
 }
 
@@ -140,11 +177,7 @@ export function db() {
       cache = seed()
       save()
     }
-    // 舊版示範資料沒有分類表時補上
-    if (!cache.categories) {
-      cache.categories = defaultCategories.map((c) => ({ ...c }))
-      save()
-    }
+
   }
   return cache
 }

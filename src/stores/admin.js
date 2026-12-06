@@ -1,11 +1,26 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
-import { fetchAllProducts, fetchOrders, updateOrderStatus } from '../services/api'
+import { fetchAllProducts, fetchCommunities, fetchOrders, updateOrderStatus } from '../services/api'
 import { isoDate } from '../data/demoDb'
+
+const SCOPE_KEY = 'ffc-admin-community'
 
 export const useAdminStore = defineStore('admin', () => {
   const orders = ref([])
   const products = ref([])
+  const communities = ref([])
+  // 目前檢視的社區：'all' 或社區 id
+  const scope = ref(localStorage.getItem(SCOPE_KEY) || 'all')
+  function setScope(v) {
+    scope.value = v
+    localStorage.setItem(SCOPE_KEY, v)
+  }
+  const current = computed(() => communities.value.find((c) => c.id === scope.value) || null)
+  const communityName = (id) => communities.value.find((c) => c.id === id)?.name || ''
+  // 依目前社區篩選的訂單
+  const scopedOrders = computed(() =>
+    scope.value === 'all' ? orders.value : orders.value.filter((o) => o.community_id === scope.value),
+  )
   const loading = ref(false)
   const error = ref('')
   let loaded = false
@@ -15,7 +30,13 @@ export const useAdminStore = defineStore('admin', () => {
     loading.value = true
     error.value = ''
     try {
-      ;[orders.value, products.value] = await Promise.all([fetchOrders(), fetchAllProducts()])
+      ;[orders.value, products.value, communities.value] = await Promise.all([
+        fetchOrders(),
+        fetchAllProducts(),
+        fetchCommunities(),
+      ])
+      // 記住的社區已不存在時回到全部
+      if (scope.value !== 'all' && !communities.value.some((c) => c.id === scope.value)) setScope('all')
       loaded = true
     } catch (e) {
       error.value = '資料載入失敗，請稍後再試'
@@ -38,7 +59,22 @@ export const useAdminStore = defineStore('admin', () => {
   const today = computed(() => isoDate(new Date()))
   const createdOn = (o) => isoDate(new Date(o.created_at))
 
-  return { orders, products, loading, error, load, setStatus, today, createdOn }
+  return {
+    orders,
+    products,
+    communities,
+    scope,
+    setScope,
+    current,
+    communityName,
+    scopedOrders,
+    loading,
+    error,
+    load,
+    setStatus,
+    today,
+    createdOn,
+  }
 })
 
 // 統計工具
@@ -65,4 +101,18 @@ export const STATUS = {
   pending: { label: '待確認', tone: 'warn' },
   confirmed: { label: '已確認', tone: 'ok' },
   shipped: { label: '已出貨', tone: 'muted' },
+}
+
+// 某商品在某社區的設定（價格、數量留空時沿用商品預設）
+export function stockOf(product, communityId) {
+  const cp = product?.communities?.[communityId]
+  const limit = cp?.stock_limit ?? product?.stock_limit ?? null
+  const sold = cp?.sold || 0
+  return {
+    visible: !!cp?.is_visible,
+    price: cp?.price ?? product?.price,
+    limit,
+    sold,
+    left: limit == null ? null : limit - sold,
+  }
 }

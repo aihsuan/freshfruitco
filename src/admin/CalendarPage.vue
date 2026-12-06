@@ -16,7 +16,7 @@ const selected = ref('')
 // 依出貨日期分組
 const byDate = computed(() => {
   const map = {}
-  for (const o of store.orders) (map[o.delivery_date] ||= []).push(o)
+  for (const o of store.scopedOrders) (map[o.delivery_date] ||= []).push(o)
   return map
 })
 

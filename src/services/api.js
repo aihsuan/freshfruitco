@@ -1,69 +1,219 @@
 // 前台與後台的資料存取。沒有設定 Supabase 時使用 src/data/demoDb.js 的示範資料。
-// Supabase 資料表（之後建立）：products、banners、site_settings（單列）、orders；圖片放 storage bucket「media」
+// Supabase：communities、community_products、products、product_costs、categories、banners、orders；
+// 圖片放 storage bucket「media」；LINE Pay 走 Edge Functions（supabase/functions/linepay-*）
 import { supabase } from '../lib/supabase'
 import { db, save, newId, toLocalInput } from '../data/demoDb'
 import { normalizePayments } from '../utils/payments'
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms))
 const clone = (v) => JSON.parse(JSON.stringify(v))
+const isoOrNull = (v) => (v ? new Date(v).toISOString() : null)
+const localOrEmpty = (v) => (v ? toLocalInput(new Date(v)) : '')
 
-/* ---------- 商品 ---------- */
+/* =====================================================================
+   前台
+   ===================================================================== */
 
-// 前台：只取上架中的商品
-export async function fetchProducts() {
+// 社區的設定、商品（已套用該社區價格與數量）、Banner（共用＋社區專屬）
+// 回傳 { community, products, banners }；找不到社區時回傳 null
+export async function fetchStorefront(slug) {
   if (!supabase) {
     await wait(200)
-    return clone(db().products.filter((p) => p.is_active).sort((a, b) => a.sort_order - b.sort_order)).map(
-      ({ cost, shopee_price, store_price, ...p }) => p, // 成本、店內價、蝦皮價只給後台
-    )
+    const d = db()
+    const c = d.communities.find((x) => x.slug === slug && x.is_active)
+    if (!c) return null
+    const products = d.products
+      .filter((p) => p.is_active)
+      .sort((a, b) => a.sort_order - b.sort_order)
+      .map((p) => {
+        const cp = d.community_products.find((x) => x.community_id === c.id && x.product_id === p.id)
+        if (!cp || !cp.is_visible) return null
+        return {
+          id: p.id,
+          name: p.name,
+          spec: p.spec,
+          category: p.category,
+          image_url: p.image_url,
+          price: cp.price ?? p.price,
+          stock_limit: cp.stock_limit ?? p.stock_limit ?? null,
+          sold: cp.sold || 0,
+        }
+      })
+      .filter(Boolean)
+    const banners = d.banners
+      .filter((b) => !b.community_id || b.community_id === c.id)
+      .sort((a, b) => (a.community_id ? 1 : 0) - (b.community_id ? 1 : 0) || a.sort_order - b.sort_order)
+    return clone({ community: { ...c, payment_methods: normalizePayments(c.payment_methods) }, products, banners })
   }
-  const { data, error } = await supabase
-    .from('products')
-    .select('id, name, spec, price, category, image_url, stock_limit, sold')
-    .eq('is_active', true)
-    .order('sort_order')
+  const { data, error } = await supabase.rpc('get_storefront', { p_slug: slug })
+  if (error) throw error
+  if (!data) return null
+  data.community.payment_methods = normalizePayments(data.community.payment_methods)
+  return data
+}
+
+// 舊網址（沒有社區代號）要導去的預設社區
+export async function fetchDefaultSlug() {
+  if (!supabase) {
+    const list = db().communities.filter((c) => c.is_active).sort((a, b) => a.sort_order - b.sort_order)
+    return list[0]?.slug || null
+  }
+  const { data, error } = await supabase.rpc('default_community_slug')
   if (error) throw error
   return data
 }
 
-// 後台：全部商品（含下架）
-export async function fetchAllProducts() {
-  if (!supabase) return clone(db().products.sort((a, b) => a.sort_order - b.sort_order))
-  const { data, error } = await supabase.from('products').select('*, product_costs(cost, store_price, shopee_price)').order('sort_order')
+/* =====================================================================
+   社區（後台）
+   ===================================================================== */
+
+// 時間轉成 datetime-local 字串方便表單編輯
+const fromRow = (c) => ({
+  ...c,
+  payment_methods: normalizePayments(c.payment_methods),
+  order_open_at: localOrEmpty(c.order_open_at),
+  order_close_at: localOrEmpty(c.order_close_at),
+})
+
+export async function fetchCommunities() {
+  if (!supabase) return clone(db().communities.sort((a, b) => a.sort_order - b.sort_order)).map(fromRow)
+  const { data, error } = await supabase.from('communities').select('*').order('sort_order').order('created_at')
   if (error) throw error
-  return data.map(flattenCost)
+  return data.map(fromRow)
 }
 
-// 把 product_costs 關聯攤平成 cost、shopee_price 欄位
-function flattenCost({ product_costs, ...p }) {
-  const c = Array.isArray(product_costs) ? product_costs[0] : product_costs
-  return { ...p, cost: c?.cost ?? null, store_price: c?.store_price ?? null, shopee_price: c?.shopee_price ?? null }
-}
-
-export async function saveProduct(product) {
+// 新增時可帶 copy_from（社區 id）：一併複製該社區的商品設定（顯示、價格、數量；已售從 0 開始）
+export async function saveCommunity(community) {
+  // eslint-disable-next-line no-unused-vars
+  const { id, copy_from, created_at, ...fields } = community
+  const row = {
+    ...fields,
+    slug: fields.slug?.trim().toLowerCase(),
+    name: fields.name?.trim(),
+    order_open_at: isoOrNull(fields.order_open_at),
+    order_close_at: isoOrNull(fields.order_close_at),
+  }
   if (!supabase) {
-    await wait(300)
-    const list = db().products
-    // eslint-disable-next-line no-unused-vars
-    const { sold, remaining, ...incoming } = product
-    product = incoming
-    if (product.id) {
-      const i = list.findIndex((p) => p.id === product.id)
-      list[i] = { ...list[i], ...product }
+    await wait(250)
+    const d = db()
+    if (d.communities.some((c) => c.slug === row.slug && c.id !== id)) throw new Error('這個網址代號已經有社區使用')
+    const local = { ...row, order_open_at: fields.order_open_at, order_close_at: fields.order_close_at }
+    let saved
+    if (id) {
+      saved = Object.assign(d.communities.find((c) => c.id === id), local)
     } else {
-      product = { ...product, id: newId('p'), sort_order: list.length, is_active: product.is_active ?? true }
-      list.push(product)
+      saved = { ...local, id: newId('c-'), is_active: true, sort_order: d.communities.length }
+      d.communities.push(saved)
+      for (const p of d.products) {
+        const src = copy_from && d.community_products.find((x) => x.community_id === copy_from && x.product_id === p.id)
+        d.community_products.push({
+          community_id: saved.id,
+          product_id: p.id,
+          is_visible: src ? src.is_visible : false,
+          price: src ? src.price : null,
+          stock_limit: src ? src.stock_limit : null,
+          sold: 0,
+        })
+      }
     }
     save()
-    return clone(product)
+    return fromRow(clone(saved))
   }
-  // sold（已售）只由下單時的資料庫函式累加，後台不覆寫
+  const q = id ? supabase.from('communities').update(row).eq('id', id) : supabase.from('communities').insert(row)
+  const { data, error } = await q.select().single()
+  if (error) {
+    if (error.code === '23505') throw new Error('這個網址代號已經有社區使用')
+    if (error.code === '23514') throw new Error('網址代號只能用小寫英文、數字和 -，2～31 個字')
+    throw error
+  }
+  if (!id) {
+    // 建立這個社區的商品設定：複製來源社區，沒有來源就全部先不顯示
+    const { data: products } = await supabase.from('products').select('id')
+    let src = []
+    if (copy_from) {
+      const r = await supabase.from('community_products').select('*').eq('community_id', copy_from)
+      src = r.data || []
+    }
+    const rows = (products || []).map((p) => {
+      const s = src.find((x) => x.product_id === p.id)
+      return {
+        community_id: data.id,
+        product_id: p.id,
+        is_visible: s ? s.is_visible : false,
+        price: s ? s.price : null,
+        stock_limit: s ? s.stock_limit : null,
+        sold: 0,
+      }
+    })
+    if (rows.length) {
+      const { error: e2 } = await supabase.from('community_products').insert(rows)
+      if (e2) throw e2
+    }
+  }
+  return fromRow(data)
+}
+
+/* =====================================================================
+   商品（後台）
+   ===================================================================== */
+
+// 每個商品附上 communities: { [社區 id]: { is_visible, price, stock_limit, sold } }
+export async function fetchAllProducts() {
+  if (!supabase) {
+    const d = db()
+    return clone(d.products.sort((a, b) => a.sort_order - b.sort_order)).map((p) => ({
+      ...p,
+      communities: Object.fromEntries(
+        d.community_products.filter((x) => x.product_id === p.id).map((x) => [x.community_id, { ...x }]),
+      ),
+    }))
+  }
+  const { data, error } = await supabase
+    .from('products')
+    .select('*, product_costs(cost, store_price, shopee_price), community_products(*)')
+    .order('sort_order')
+  if (error) throw error
+  return data.map(withExtras)
+}
+
+function withExtras({ product_costs, community_products, ...p }) {
+  const c = Array.isArray(product_costs) ? product_costs[0] : product_costs
+  return {
+    ...p,
+    cost: c?.cost ?? null,
+    store_price: c?.store_price ?? null,
+    shopee_price: c?.shopee_price ?? null,
+    communities: Object.fromEntries((community_products || []).map((x) => [x.community_id, x])),
+  }
+}
+
+// communities: [{ community_id, is_visible, price, stock_limit }]（已售不覆寫）
+export async function saveProduct(product, communities = null) {
   // eslint-disable-next-line no-unused-vars
-  const { id, cost, store_price, shopee_price, sold, remaining, product_costs, ...fields } = product
+  const { id, cost, store_price, shopee_price, sold, remaining, product_costs, communities: _c, ...fields } = product
+  if (!supabase) {
+    await wait(300)
+    const d = db()
+    let saved
+    if (id) {
+      // 只更新有傳進來的成本欄位（例如列表的上架開關只傳 is_active）
+      const extra = Object.fromEntries(Object.entries({ cost, store_price, shopee_price }).filter(([, v]) => v !== undefined))
+      saved = Object.assign(d.products.find((p) => p.id === id), fields, extra)
+    } else {
+      saved = { ...fields, cost, store_price, shopee_price, id: newId('p'), sort_order: d.products.length, is_active: fields.is_active ?? true }
+      d.products.push(saved)
+    }
+    for (const c of communities || []) {
+      const row = d.community_products.find((x) => x.community_id === c.community_id && x.product_id === saved.id)
+      if (row) Object.assign(row, { is_visible: c.is_visible, price: c.price, stock_limit: c.stock_limit })
+      else d.community_products.push({ ...c, product_id: saved.id, sold: 0 })
+    }
+    save()
+    return (await fetchAllProducts()).find((p) => p.id === saved.id)
+  }
   const q = id ? supabase.from('products').update(fields).eq('id', id) : supabase.from('products').insert(fields)
   const { data, error } = await q.select().single()
   if (error) throw error
-  // 成本存在只有後台讀得到的 product_costs 表
   if (cost !== undefined || store_price !== undefined || shopee_price !== undefined) {
     const row = { product_id: data.id, updated_at: new Date().toISOString() }
     if (cost !== undefined) row.cost = cost
@@ -71,20 +221,32 @@ export async function saveProduct(product) {
     if (shopee_price !== undefined) row.shopee_price = shopee_price
     const { error: e2 } = await supabase.from('product_costs').upsert(row)
     if (e2) throw e2
-    return { ...data, cost: cost ?? null, store_price: store_price ?? null, shopee_price: shopee_price ?? null }
   }
-  return { ...data, ...(await fetchCost(data.id)) }
-}
-
-async function fetchCost(id) {
-  const { data } = await supabase.from('product_costs').select('cost, store_price, shopee_price').eq('product_id', id).maybeSingle()
-  return { cost: data?.cost ?? null, store_price: data?.store_price ?? null, shopee_price: data?.shopee_price ?? null }
+  if (communities?.length) {
+    const rows = communities.map((c) => ({
+      community_id: c.community_id,
+      product_id: data.id,
+      is_visible: c.is_visible,
+      price: c.price,
+      stock_limit: c.stock_limit,
+    }))
+    const { error: e3 } = await supabase.from('community_products').upsert(rows, { onConflict: 'community_id,product_id' })
+    if (e3) throw e3
+  }
+  const { data: full, error: e4 } = await supabase
+    .from('products')
+    .select('*, product_costs(cost, store_price, shopee_price), community_products(*)')
+    .eq('id', data.id)
+    .single()
+  if (e4) throw e4
+  return withExtras(full)
 }
 
 export async function deleteProduct(id) {
   if (!supabase) {
     const d = db()
     d.products = d.products.filter((p) => p.id !== id)
+    d.community_products = d.community_products.filter((x) => x.product_id !== id)
     save()
     return
   }
@@ -92,7 +254,9 @@ export async function deleteProduct(id) {
   if (error) throw error
 }
 
-/* ---------- 分類 ---------- */
+/* =====================================================================
+   分類（共用）
+   ===================================================================== */
 
 export async function fetchCategories() {
   if (!supabase) return clone(db().categories.sort((a, b) => a.sort_order - b.sort_order))
@@ -132,13 +296,15 @@ export async function deleteCategory(id) {
   if (error) throw error
 }
 
-/* ---------- Banner ---------- */
+/* =====================================================================
+   Banner：community_id 為 null＝所有社區共用
+   ===================================================================== */
 
 export async function fetchBanners() {
   if (!supabase) return clone(db().banners.sort((a, b) => a.sort_order - b.sort_order))
   const { data, error } = await supabase
     .from('banners')
-    .select('id, image_url, title, subtitle, alt, sort_order')
+    .select('id, image_url, title, subtitle, alt, sort_order, community_id')
     .order('sort_order')
   if (error) throw error
   return data
@@ -151,7 +317,7 @@ export async function saveBanner(banner) {
       const i = list.findIndex((b) => b.id === banner.id)
       list[i] = { ...list[i], ...banner }
     } else {
-      banner = { ...banner, id: newId('b'), sort_order: list.length }
+      banner = { community_id: null, ...banner, id: newId('b'), sort_order: list.length }
       list.push(banner)
     }
     save()
@@ -175,79 +341,63 @@ export async function deleteBanner(id) {
   if (error) throw error
 }
 
-/* ---------- 團購設定 ---------- */
-// { logo_url, community_name, order_open_at, order_close_at（datetime-local 字串）,
-//   delivery_dates: ['YYYY-MM-DD'], payment_methods: { cash: { enabled, label }, linepay: { enabled, label } } }
+/* =====================================================================
+   訂單
+   ===================================================================== */
 
-export async function fetchSettings() {
-  if (!supabase) {
-    const s = clone(db().settings)
-    return { ...s, payment_methods: normalizePayments(s.payment_methods) }
-  }
-  const { data, error } = await supabase.from('site_settings').select('*').limit(1).maybeSingle()
-  if (error) throw error
-  if (!data) return null
-  return {
-    ...data,
-    payment_methods: normalizePayments(data.payment_methods),
-    order_open_at: data.order_open_at ? toLocalInput(new Date(data.order_open_at)) : '',
-    order_close_at: data.order_close_at ? toLocalInput(new Date(data.order_close_at)) : '',
-  }
+// 示範模式：某社區某商品的設定與剩餘數量
+function demoStock(d, communityId, productId) {
+  const p = d.products.find((x) => x.id === productId)
+  const cp = d.community_products.find((x) => x.community_id === communityId && x.product_id === productId)
+  const limit = cp?.stock_limit ?? p?.stock_limit ?? null
+  return { p, cp, price: cp?.price ?? p?.price, left: limit == null ? Infinity : limit - (cp?.sold || 0) }
 }
 
-export async function saveSettings(settings) {
-  if (!supabase) {
-    await wait(300)
-    db().settings = clone(settings)
-    save()
-    return clone(settings)
-  }
-  const row = {
-    ...settings,
-    id: 1,
-    updated_at: new Date().toISOString(),
-    order_open_at: settings.order_open_at ? new Date(settings.order_open_at).toISOString() : null,
-    order_close_at: settings.order_close_at ? new Date(settings.order_close_at).toISOString() : null,
-  }
-  const { error } = await supabase.from('site_settings').upsert(row)
-  if (error) throw error
-  return settings
-}
-
-/* ---------- 訂單 ---------- */
-
-// 回傳 { id, total, payment_label }；Supabase 模式由資料庫依商品現價重新計算金額
+// order: { community_slug, customer_name, unit, delivery_date, payment_method, items: [{ product_id, qty, ... }] }
+// 回傳 { id, total, payment_label, payment_status, payment_token }；金額由資料庫依該社區價格計算
 export async function submitOrder(order) {
   if (!supabase) {
     await wait(800)
     const d = db()
+    const c = d.communities.find((x) => x.slug === order.community_slug && x.is_active)
+    if (!c) throw new Error('找不到這個社區')
+    for (const i of order.items) {
+      const s = demoStock(d, c.id, i.product_id)
+      if (!s.p || !s.p.is_active || !s.cp?.is_visible) throw new Error('有商品已下架，請回購物車確認')
+      if (i.qty > s.left) throw new Error(s.left <= 0 ? `「${s.p.name}」已售完，請回購物車調整` : `「${s.p.name}」只剩 ${s.left} 份，請回購物車調整數量`)
+    }
+    const items = order.items.map((i) => {
+      const s = demoStock(d, c.id, i.product_id)
+      s.cp.sold = (s.cp.sold || 0) + i.qty
+      return { product_id: i.product_id, name: s.p.name, price: s.price, qty: i.qty }
+    })
+    const total = items.reduce((n, i) => n + i.price * i.qty, 0)
     const id = 'FF' + String(d.orders.length + 1).padStart(5, '0')
-    for (const i of order.items) {
-      const p = d.products.find((x) => x.id === i.product_id && x.is_active)
-      if (!p) throw new Error('有商品已下架，請回購物車確認')
-      const left = p.stock_limit == null ? Infinity : p.stock_limit - (p.sold || 0)
-      if (i.qty > left) throw new Error(left <= 0 ? `「${p.name}」已售完，請回購物車調整` : `「${p.name}」只剩 ${left} 份，請回購物車調整數量`)
-    }
-    for (const i of order.items) {
-      const p = d.products.find((x) => x.id === i.product_id)
-      p.sold = (p.sold || 0) + i.qty
-    }
-    const payment_status = 'unpaid' // 現金也先待付款，後台收款後手動標記
     const isLinePay = order.payment_method === 'linepay'
     const payment_token = isLinePay ? crypto.randomUUID() : null
+    const payment_label = normalizePayments(c.payment_methods)[order.payment_method]?.label || order.payment_method
     d.orders.push({
-      ...order,
       id,
       created_at: new Date().toISOString(),
+      community: c.name,
+      community_id: c.id,
+      customer_name: order.customer_name || '',
+      unit: order.unit,
+      delivery_date: order.delivery_date,
+      payment_method: order.payment_method,
+      payment_label,
+      items,
+      total,
       status: isLinePay ? 'awaiting_payment' : 'pending',
-      payment_status,
+      payment_status: 'unpaid',
       payment_token,
     })
     save()
-    return { id, total: order.total, payment_label: order.payment_label, payment_status, payment_token }
+    return { id, total, payment_label, payment_status: 'unpaid', payment_token }
   }
   const { data, error } = await supabase.rpc('place_order', {
     payload: {
+      community_slug: order.community_slug,
       customer_name: order.customer_name,
       unit: order.unit,
       delivery_date: order.delivery_date,
@@ -259,7 +409,7 @@ export async function submitOrder(order) {
   return data
 }
 
-// 後台只看正式訂單：LINE Pay 等待付款中、已取消（付款失敗或逾時）的不算
+// 後台只看正式訂單：LINE Pay 等待付款中、已取消的不算
 export async function fetchOrders() {
   if (!supabase) return clone(db().orders.filter((o) => !['awaiting_payment', 'cancelled'].includes(o.status)))
   const { data, error } = await supabase
@@ -283,17 +433,99 @@ export async function updateOrderStatus(id, status) {
   if (error) throw error
 }
 
-/* ---------- LINE Pay ---------- */
-// 由 Supabase Edge Functions（supabase/functions/linepay-*）向 LINE Pay 建立付款、確認付款
+// 後台手動改付款狀態（現金收款後標記已付款）
+export async function updateOrderPayment(id, payment_status) {
+  const paid_at = payment_status === 'paid' ? new Date().toISOString() : null
+  if (!supabase) {
+    const o = db().orders.find((x) => x.id === id)
+    if (o) Object.assign(o, { payment_status, paid_at })
+    save()
+    return
+  }
+  const { error } = await supabase.from('orders').update({ payment_status, paid_at }).eq('id', id)
+  if (error) throw error
+}
 
+// 示範模式：把訂單保留的數量還給該社區
+function demoRelease(d, o) {
+  for (const i of o.items) {
+    const cp = d.community_products.find((x) => x.community_id === o.community_id && x.product_id === i.product_id)
+    if (cp) cp.sold = Math.max(0, (cp.sold || 0) - i.qty)
+  }
+  o.status = 'cancelled'
+}
+
+// 後台：取消訂單（數量還回該社區）
+export async function adminCancelOrder(orderId) {
+  if (!supabase) {
+    const d = db()
+    const o = d.orders.find((x) => x.id === orderId)
+    if (!o) throw new Error('找不到訂單')
+    if (o.status !== 'cancelled') demoRelease(d, o)
+    save()
+    return
+  }
+  const { error } = await supabase.rpc('admin_cancel_order', { p_order_id: orderId })
+  if (error) throw new Error(error.message)
+}
+
+// 後台：修改訂單商品 items: [{ product_id, qty }] → { items, total, old_total }
+export async function adminUpdateOrderItems(orderId, items) {
+  if (!supabase) {
+    const d = db()
+    const o = d.orders.find((x) => x.id === orderId)
+    if (!o) throw new Error('找不到訂單')
+    const want = new Map()
+    for (const i of items) if (i.qty > 0) want.set(i.product_id, (want.get(i.product_id) || 0) + i.qty)
+    if (!want.size) throw new Error('訂單至少要有一項商品；要整筆取消請用「取消訂單」')
+    const had = new Map(o.items.map((i) => [i.product_id, i]))
+    const ids = [...new Set([...had.keys(), ...want.keys()])]
+    for (const id of ids) {
+      const delta = (want.get(id) || 0) - (had.get(id)?.qty || 0)
+      const s = demoStock(d, o.community_id, id)
+      if (s.p && delta > s.left) throw new Error(`「${s.p.name}」只剩 ${Math.max(s.left, 0)} 份`)
+    }
+    for (const id of ids) {
+      const delta = (want.get(id) || 0) - (had.get(id)?.qty || 0)
+      if (!delta) continue
+      let s = demoStock(d, o.community_id, id)
+      if (!s.p) continue
+      if (!s.cp) {
+        d.community_products.push({ community_id: o.community_id, product_id: id, is_visible: false, price: null, stock_limit: null, sold: 0 })
+        s = demoStock(d, o.community_id, id)
+      }
+      s.cp.sold = Math.max(0, (s.cp.sold || 0) + delta)
+    }
+    const lines = [...want].map(([id, qty]) => {
+      const old = had.get(id)
+      const s = demoStock(d, o.community_id, id)
+      return old ? { ...old, qty } : { product_id: id, name: s.p.name, price: s.price, qty }
+    })
+    const old_total = o.total
+    o.items = lines
+    o.total = lines.reduce((n, l) => n + l.price * l.qty, 0)
+    save()
+    return { items: clone(lines), total: o.total, old_total }
+  }
+  const { data, error } = await supabase.rpc('admin_update_order_items', { p_order_id: orderId, p_items: items })
+  if (error) throw new Error(error.message)
+  return data
+}
+
+/* =====================================================================
+   LINE Pay（Edge Functions）
+   ===================================================================== */
+
+// returnBase：付款後導回的社區網址（例如 https://網址/lufu）
 // 回傳 { paymentUrl } 或 { paid: true }
-export async function startLinePay(orderId) {
+export async function startLinePay(orderId, returnBase) {
   if (!supabase) {
     // 示範模式：不連 LINE Pay，直接模擬「付款完成後導回」
-    return { paymentUrl: `/done?pay=linepay&oid=${encodeURIComponent(orderId)}&transactionId=1234567890123456789` }
+    const path = new URL(returnBase).pathname.replace(/\/$/, '')
+    return { paymentUrl: `${path}/done?pay=linepay&oid=${encodeURIComponent(orderId)}&transactionId=1234567890123456789` }
   }
   const { data, error } = await supabase.functions.invoke('linepay-request', {
-    body: { order_id: orderId, return_base: window.location.origin },
+    body: { order_id: orderId, return_base: returnBase },
   })
   if (error) {
     let msg = ''
@@ -307,7 +539,7 @@ export async function startLinePay(orderId) {
   return data
 }
 
-// 回傳 { status: 'paid' } 或 { status: 'failed', message }
+// 回傳 { status: 'paid', order } 或 { status: 'failed', message }
 export async function confirmLinePay(orderId, transactionId) {
   if (!supabase) {
     await wait(600)
@@ -332,18 +564,14 @@ export async function confirmLinePay(orderId, transactionId) {
   return data
 }
 
-// 取消等待付款的 LINE Pay 訂單（客人按取消、付款失敗、或連不到 LINE Pay），保留的數量會還回去
+// 取消等待付款的 LINE Pay 訂單，保留的數量會還回去
 export async function cancelPendingPayment(orderId, token) {
   if (!orderId || !token) return
   if (!supabase) {
     const d = db()
     const o = d.orders.find((x) => x.id === orderId && x.payment_token === token && x.status === 'awaiting_payment')
     if (o) {
-      for (const i of o.items) {
-        const p = d.products.find((x) => x.id === i.product_id)
-        if (p) p.sold = Math.max(0, (p.sold || 0) - i.qty)
-      }
-      o.status = 'cancelled'
+      demoRelease(d, o)
       save()
     }
     return
@@ -351,7 +579,7 @@ export async function cancelPendingPayment(orderId, token) {
   await supabase.rpc('cancel_pending_payment', { p_order_id: orderId, p_token: token })
 }
 
-// 前台：查 LINE Pay 付款中訂單的結果 → 'placed' | 'cancelled' | 'awaiting'
+// 查 LINE Pay 付款中訂單的結果 → 'placed' | 'cancelled' | 'awaiting'
 export async function checkPendingPayment(orderId, token) {
   if (!supabase) {
     const o = db().orders.find((x) => x.id === orderId && x.payment_token === token)
@@ -363,79 +591,9 @@ export async function checkPendingPayment(orderId, token) {
   return data
 }
 
-// 後台：取消訂單（數量還回去）
-export async function adminCancelOrder(orderId) {
-  if (!supabase) {
-    const d = db()
-    const o = d.orders.find((x) => x.id === orderId)
-    if (!o) throw new Error('找不到訂單')
-    if (o.status !== 'cancelled') {
-      for (const i of o.items) {
-        const p = d.products.find((x) => x.id === i.product_id)
-        if (p) p.sold = Math.max(0, (p.sold || 0) - i.qty)
-      }
-      o.status = 'cancelled'
-      save()
-    }
-    return
-  }
-  const { error } = await supabase.rpc('admin_cancel_order', { p_order_id: orderId })
-  if (error) throw new Error(error.message)
-}
-
-// 後台：修改訂單商品 items: [{ product_id, qty }] → { items, total, old_total }
-export async function adminUpdateOrderItems(orderId, items) {
-  if (!supabase) {
-    const d = db()
-    const o = d.orders.find((x) => x.id === orderId)
-    if (!o) throw new Error('找不到訂單')
-    const want = new Map()
-    for (const i of items) if (i.qty > 0) want.set(i.product_id, (want.get(i.product_id) || 0) + i.qty)
-    if (!want.size) throw new Error('訂單至少要有一項商品；要整筆取消請用「取消訂單」')
-    const had = new Map(o.items.map((i) => [i.product_id, i]))
-    for (const id of new Set([...had.keys(), ...want.keys()])) {
-      const delta = (want.get(id) || 0) - (had.get(id)?.qty || 0)
-      const p = d.products.find((x) => x.id === id)
-      if (!p || !delta) continue
-      const left = p.stock_limit == null ? Infinity : p.stock_limit - (p.sold || 0)
-      if (delta > left) throw new Error(`「${p.name}」只剩 ${Math.max(left, 0)} 份`)
-    }
-    for (const id of new Set([...had.keys(), ...want.keys()])) {
-      const delta = (want.get(id) || 0) - (had.get(id)?.qty || 0)
-      const p = d.products.find((x) => x.id === id)
-      if (p && delta) p.sold = Math.max(0, (p.sold || 0) + delta)
-    }
-    const lines = [...want].map(([id, qty]) => {
-      const old = had.get(id)
-      const p = d.products.find((x) => x.id === id)
-      return old ? { ...old, qty } : { product_id: id, name: p.name, price: p.price, qty }
-    })
-    const old_total = o.total
-    o.items = lines
-    o.total = lines.reduce((s, l) => s + l.price * l.qty, 0)
-    save()
-    return { items: clone(lines), total: o.total, old_total }
-  }
-  const { data, error } = await supabase.rpc('admin_update_order_items', { p_order_id: orderId, p_items: items })
-  if (error) throw new Error(error.message)
-  return data
-}
-
-// 後台手動改付款狀態（例如現金尚未收到、或線下補收）
-export async function updateOrderPayment(id, payment_status) {
-  const paid_at = payment_status === 'paid' ? new Date().toISOString() : null
-  if (!supabase) {
-    const o = db().orders.find((x) => x.id === id)
-    if (o) Object.assign(o, { payment_status, paid_at })
-    save()
-    return
-  }
-  const { error } = await supabase.from('orders').update({ payment_status, paid_at }).eq('id', id)
-  if (error) throw error
-}
-
-/* ---------- 圖片上傳 ---------- */
-// 示範模式存成 data URL；Supabase 模式上傳到 storage 的 media bucket
+/* =====================================================================
+   圖片上傳：示範模式存成 data URL；Supabase 上傳到 media bucket
+   ===================================================================== */
 export async function uploadImage(blob, folder) {
   if (!supabase) {
     return await new Promise((resolve, reject) => {

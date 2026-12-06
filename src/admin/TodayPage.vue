@@ -8,7 +8,7 @@ import OrderRow from './components/OrderRow.vue'
 const store = useAdminStore()
 
 const todays = computed(() =>
-  store.orders
+  store.scopedOrders
     .filter((o) => store.createdOn(o) === store.today)
     .sort((a, b) => b.created_at.localeCompare(a.created_at)),
 )

@@ -22,7 +22,7 @@ const months = Array.from({ length: 12 }, (_, i) => {
 // 依客戶分組所有訂單
 const byCustomer = computed(() => {
   const map = new Map()
-  for (const o of store.orders) {
+  for (const o of store.scopedOrders) {
     const k = customerKey(o)
     if (!map.has(k)) map.set(k, { key: k, unit: o.unit, community: o.community, nameSet: new Set(), orders: [] })
     const c = map.get(k)
