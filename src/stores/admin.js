@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
-import { fetchAllProducts, fetchCommunities, fetchOrders, updateOrderStatus } from '../services/api'
+import { fetchAllProducts, fetchCommunities, fetchOrders, updateOrderStatus, saveMonthlyCustomer } from '../services/api'
 import { isoDate } from '../data/demoDb'
 
 const SCOPE_KEY = 'ffc-admin-community'
@@ -45,6 +45,7 @@ export const useAdminStore = defineStore('admin', () => {
     }
   }
 
+  // 回傳 { addedMonthly }：月結訂單確認時，客戶若還不在月結名單就自動加入
   async function setStatus(order, status) {
     const prev = order.status
     order.status = status
@@ -54,6 +55,24 @@ export const useAdminStore = defineStore('admin', () => {
       order.status = prev
       throw e
     }
+    let addedMonthly = false
+    if (status === 'confirmed' && prev === 'pending' && order.payment_method === 'monthly') {
+      // 比對用：宅配＝電話、社區取貨＝戶別、辦公室＝訂購人（與月結客戶頁相同）
+      const key = order.buyer_phone || order.unit || order.customer_name
+      if (key)
+        try {
+          await saveMonthlyCustomer({
+            community_id: order.community_id,
+            match_key: key,
+            phone: order.buyer_phone || '',
+            note: `訂單 ${order.id} 確認時自動加入`,
+          })
+          addedMonthly = true
+        } catch {
+          // 已經在名單上（或加入失敗）就略過，不影響訂單確認
+        }
+    }
+    return { addedMonthly }
   }
 
   const today = computed(() => isoDate(new Date()))

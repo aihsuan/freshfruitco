@@ -151,8 +151,8 @@ async function advance() {
   const n = next[props.order.status]
   busy.value = true
   try {
-    await store.setStatus(props.order, n.to)
-    toast(`${props.order.customer_name || props.order.unit} 的訂單：${STATUS[n.to].label}`)
+    const r = await store.setStatus(props.order, n.to)
+    toast(`${props.order.customer_name || props.order.unit} 的訂單：${STATUS[n.to].label}${r?.addedMonthly ? '，已加入月結客戶' : ''}`)
   } catch {
     toast('更新失敗，請再試一次')
   } finally {

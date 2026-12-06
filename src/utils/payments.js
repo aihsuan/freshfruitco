@@ -3,7 +3,7 @@
 export const PAYMENT_DEFAULTS = [
   { id: 'cash', label: '現金寄管理室', on: true, hint: '現金 / 線下付款' },
   { id: 'linepay', label: 'LINE Pay', on: true, hint: 'LINE Pay 線上付款' },
-  { id: 'monthly', label: '月結', on: false, hint: '只有「客戶紀錄 → 月結客戶」名單上的客戶能選' },
+  { id: 'monthly', label: '月結', on: false, hint: '後台確認訂單後，客戶會自動加入「客戶紀錄 → 月結客戶」' },
   { id: 'cod', label: '貨到付款', on: false, hint: '送達時收款，訂單先記為待付款' },
 ]
 

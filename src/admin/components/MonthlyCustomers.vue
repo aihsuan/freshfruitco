@@ -110,7 +110,7 @@ async function saveEdit() {
   }
 }
 async function removeEdit() {
-  if (!confirm(`確定把「${edit.match_key}」移出月結名單？之後他就不能再選月結。已下的訂單不受影響。`)) return
+  if (!confirm(`確定把「${edit.match_key}」移出月結名單？已下的訂單不受影響。`)) return
   saving.value = true
   try {
     await deleteMonthlyCustomer(edit.id)
@@ -242,16 +242,16 @@ async function copyStatement(r) {
             </div>
           </li>
         </ul>
-        <p v-else class="empty">還沒有月結客戶。按「新增月結客戶」加入名單後，他們在前台才能選月結。</p>
+        <p v-else class="empty">還沒有月結客戶。客人選月結下單、你確認訂單後會自動加入，也可以按「新增月結客戶」手動加。</p>
       </div>
       <p class="hint foot">
-        前台比對方式：客人填的{{ keyLabel }}與名單相同（忽略空白、大小寫{{ form === 'delivery' ? '、橫線' : '' }}）才能選月結。
+        月結訂單依{{ keyLabel }}歸到客戶（忽略空白、大小寫{{ form === 'delivery' ? '、橫線' : '' }}）。確認月結訂單時，不在名單上的客戶會自動加入。
       </p>
     </template>
 
     <BottomSheet :open="editOpen" :title="edit.id ? '編輯月結客戶' : '新增月結客戶'" @close="editOpen = false">
       <div class="field">
-        <label for="mk" class="label">{{ keyLabel }}<span class="req">（前台比對用）</span></label>
+        <label for="mk" class="label">{{ keyLabel }}<span class="req">（用來歸戶月結訂單）</span></label>
         <input id="mk" v-model="edit.match_key" class="input" :class="{ invalid: editError && !edit.match_key.trim() }" :placeholder="keyHolder" maxlength="40" />
       </div>
       <div class="field">

@@ -399,11 +399,6 @@ export async function submitOrder(order) {
         if (!order.recipient_city || !order.recipient_district || !order.recipient_address?.trim()) throw new Error('請填寫完整的收件人地址')
       }
     } else if (!order.unit?.trim()) throw new Error('請填寫戶別')
-    if (order.payment_method === 'monthly') {
-      const key = isOffice ? order.customer_name : isDelivery ? order.buyer_phone : order.unit
-      const ok = (d.monthly_customers || []).some((m) => m.community_id === c.id && monthlyNorm(m.match_key) === monthlyNorm(key))
-      if (!ok || !monthlyNorm(key)) throw new Error('這位客戶不在月結名單，請改選其他付款方式')
-    }
     if (c.date_mode === 'open') {
       const { min, max } = openDateRange(c)
       if (!order.delivery_date || order.delivery_date < min || order.delivery_date > max) throw new Error('這個出貨日期無法選擇')
@@ -708,20 +703,6 @@ export async function lookupOrder(slug, orderId, identifier) {
 /* =====================================================================
    月結客戶名單（各社區）
    ===================================================================== */
-
-// 前台：這個人（辦公室＝訂購人、社區取貨＝戶別、宅配＝電話）能不能用月結。不會拿到名單本身
-export async function canUseMonthly(slug, identifier) {
-  if (!monthlyNorm(identifier)) return false
-  if (!supabase) {
-    await wait(250)
-    const d = db()
-    const c = d.communities.find((x) => x.slug === slug && x.is_active)
-    return !!c && (d.monthly_customers || []).some((m) => m.community_id === c.id && monthlyNorm(m.match_key) === monthlyNorm(identifier))
-  }
-  const { data, error } = await supabase.rpc('can_use_monthly', { p_slug: slug, p_identifier: identifier })
-  if (error) throw error
-  return !!data
-}
 
 export async function fetchMonthlyCustomers(communityId) {
   if (!supabase) return clone((db().monthly_customers || []).filter((m) => m.community_id === communityId))

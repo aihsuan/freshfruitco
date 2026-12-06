@@ -7,7 +7,7 @@ import { useSiteStore } from '../stores/site'
 import { useBase } from '../composables/useBase'
 import { normalizePayments, PAYMENT_DEFAULTS } from '../utils/payments'
 import { FEATURES } from '../config/features'
-import { submitOrder, startLinePay, cancelPendingPayment, canUseMonthly } from '../services/api'
+import { submitOrder, startLinePay, cancelPendingPayment } from '../services/api'
 import { saveLastOrder, savePendingPay } from '../utils/lastOrder'
 import { shippingFee, validPhone, openDateRange, freeZoneText } from '../utils/shipping'
 import { TW_CITIES, TW_DISTRICTS, zipOf } from '../data/twDistricts'
@@ -86,7 +86,7 @@ const payments = computed(() => {
   return PAYMENT_DEFAULTS.filter((d) => pm[d.id].enabled).map((d) => ({
     value: d.id,
     label: pm[d.id].label,
-    note: d.id === 'monthly' ? '限月結客戶' : '',
+    note: d.id === 'monthly' ? '每月統一結帳' : '',
   }))
 })
 // 已記住的付款方式若被後台關閉就清掉
@@ -177,17 +177,6 @@ async function submit() {
     const delivery = isDelivery.value
     const office = isOffice.value
     const slug = site.community?.slug || String(router.currentRoute.value.params.slug)
-    // 月結：先確認這位客戶在月結名單上（辦公室＝訂購人、社區取貨＝戶別、宅配＝電話）
-    if (form.payment === 'monthly') {
-      const key = office ? form.office_name : delivery ? form.buyer_phone : form.unit
-      if (!(await canUseMonthly(slug, key))) {
-        errors.payment = `月結限名單上的客戶，請確認${office ? '訂購人' : delivery ? '電話' : '戶別'}，或改選其他付款方式`
-        submitting.value = false
-        await nextTick()
-        document.querySelector('input[name=payment][value=monthly]')?.focus()
-        return
-      }
-    }
     const order = {
       community_slug: slug,
       community: community.value,
@@ -297,14 +286,6 @@ async function submit() {
     <PageHeader title="訂購資訊" :back="`${base}/cart`" />
 
     <form class="scroll" novalidate @submit.prevent="submit">
-      <div class="field">
-        <label for="f-community" class="label">
-          社區名稱 <span class="tag">自動帶入</span>
-        </label>
-        <input id="f-community" class="input readonly" :value="community" readonly />
-        <p class="error" aria-hidden="true" />
-      </div>
-
       <!-- 格式：辦公室 -->
       <template v-if="isOffice">
         <div class="field">
