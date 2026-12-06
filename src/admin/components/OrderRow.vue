@@ -1,8 +1,9 @@
 <script setup>
 // 訂單列：點開看明細並變更狀態
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useAdminStore, STATUS } from '../../stores/admin'
-import { paymentLabel } from '../../utils/payments'
+import { paymentLabel, PAYMENT_STATUS } from '../../utils/payments'
+import { updateOrderPayment } from '../../services/api'
 import { useToast } from '../useToast'
 import { money } from '../../utils/format'
 import AppIcon from '../../components/AppIcon.vue'
@@ -18,6 +19,24 @@ const busy = ref(false)
 
 const time = (iso) => new Date(iso).toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit', hour12: false })
 const summary = (o) => o.items.map((i) => `${i.name} × ${i.qty}`).join('、')
+
+// 付款狀態：舊資料沒有這個欄位時，現金視為已付
+const payStatus = computed(() => props.order.payment_status || (props.order.payment_method === 'cash' ? 'paid' : 'unpaid'))
+const payBusy = ref(false)
+async function togglePaid() {
+  const to = payStatus.value === 'paid' ? 'unpaid' : 'paid'
+  if (to === 'unpaid' && !confirm('確定要把這筆訂單改回「未付款」嗎？')) return
+  payBusy.value = true
+  try {
+    await updateOrderPayment(props.order.id, to)
+    props.order.payment_status = to
+    toast(`${props.order.customer_name || props.order.unit}：${PAYMENT_STATUS[to].label}`)
+  } catch {
+    toast('更新失敗，請再試一次')
+  } finally {
+    payBusy.value = false
+  }
+}
 
 const next = {
   pending: { to: 'confirmed', label: '確認訂單' },
@@ -45,8 +64,13 @@ async function advance() {
       <span class="who">
         <!-- 沒有留姓名時，以戶別當主要辨識 -->
         <strong>{{ order.customer_name || order.unit }}</strong>
-        <small v-if="meta === 'time'" class="num">{{ time(order.created_at) }}{{ order.customer_name ? ` · ${order.unit}` : '' }}</small>
-        <small v-else>{{ order.customer_name ? `${order.unit} · ` : '' }}{{ summary(order) }}</small>
+        <small v-if="meta === 'time'" class="num">
+          {{ time(order.created_at) }}{{ order.customer_name ? ` · ${order.unit}` : '' }}
+          <span v-if="payStatus === 'unpaid'" class="unpaid"> · 未付款</span>
+        </small>
+        <small v-else>
+          <span v-if="payStatus === 'unpaid'" class="unpaid">未付款 · </span>{{ order.customer_name ? `${order.unit} · ` : '' }}{{ summary(order) }}
+        </small>
       </span>
       <span class="amount num">{{ money(order.total) }}</span>
       <span class="chip" :class="STATUS[order.status].tone">{{ STATUS[order.status].label }}</span>
@@ -60,6 +84,15 @@ async function advance() {
           <div><dt>社區 / 戶別</dt><dd>{{ order.community }} {{ order.unit }}</dd></div>
           <div><dt>出貨日期</dt><dd class="num">{{ order.delivery_date }}</dd></div>
           <div><dt>付款方式</dt><dd>{{ paymentLabel(order) }}</dd></div>
+          <div>
+            <dt>付款狀態</dt>
+            <dd>
+              <span class="chip" :class="PAYMENT_STATUS[payStatus].tone">{{ PAYMENT_STATUS[payStatus].label }}</span>
+              <button type="button" class="pay-toggle" :disabled="payBusy" @click="togglePaid">
+                {{ payStatus === 'paid' ? '改回未付款' : '標記已付款' }}
+              </button>
+            </dd>
+          </div>
         </dl>
         <ul class="items">
           <li v-for="i in order.items" :key="i.product_id">
@@ -76,6 +109,20 @@ async function advance() {
 </template>
 
 <style scoped>
+.unpaid {
+  color: var(--danger);
+  font-weight: 700;
+}
+.pay-toggle {
+  margin-left: 6px;
+  min-height: 32px;
+  padding: 0 8px;
+  color: var(--primary-ink);
+  font-size: 0.82rem;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 .summary {
   display: grid;
   grid-template-columns: 1fr auto auto 18px;

@@ -77,10 +77,11 @@ function seedOrders(products) {
         customer_name: c.name,
         unit: c.unit,
         delivery_date: delivery,
-        payment_method: rand() < 0.6 ? 'cash' : 'ecpay',
+        payment_method: rand() < 0.6 ? 'cash' : 'linepay',
         items,
         total: items.reduce((s, i) => s + i.price * i.qty, 0),
         status: delivery < today ? 'shipped' : isToday && rand() < 0.4 ? 'pending' : 'confirmed',
+        payment_status: 'paid',
       })
     }
   }

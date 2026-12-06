@@ -6,7 +6,8 @@ import { useCommunity } from '../composables/useCommunity'
 import { useSiteStore } from '../stores/site'
 import { normalizePayments, PAYMENT_DEFAULTS } from '../utils/payments'
 import { FEATURES } from '../config/features'
-import { submitOrder } from '../services/api'
+import { submitOrder, startLinePay } from '../services/api'
+import { saveLastOrder } from '../utils/lastOrder'
 import { money } from '../utils/format'
 import PageHeader from '../components/PageHeader.vue'
 import AppIcon from '../components/AppIcon.vue'
@@ -27,6 +28,7 @@ const form = reactive({
 })
 const errors = reactive({})
 const submitting = ref(false)
+const paying = ref(false)
 const submitError = ref('')
 
 // 出貨日期與付款方式：讀取後台「團購設定」
@@ -101,20 +103,37 @@ async function submit() {
     const res = await submitOrder(order)
     localStorage.setItem(PROFILE_KEY, JSON.stringify({ name: FEATURES.collectName ? order.customer_name : '', unit: order.unit, payment: order.payment_method }))
     const dateLabel = dates.value.find((d) => d.value === order.delivery_date)?.label
-    sessionStorage.setItem('ffc-last-order', JSON.stringify({
-        ...order,
-        id: res.id,
-        total: res.total ?? order.total,
-        payment_label: res.payment_label || order.payment_label,
-        date_label: dateLabel,
-      }))
+    const saved = {
+      ...order,
+      id: res.id,
+      total: res.total ?? order.total,
+      payment_label: res.payment_label || order.payment_label,
+      payment_status: res.payment_status || (order.payment_method === 'cash' ? 'paid' : 'unpaid'),
+      date_label: dateLabel,
+    }
+    saveLastOrder(saved)
     cart.clear()
+
+    // LINE Pay：訂單已成立，接著前往 LINE Pay 付款；失敗也沒關係，完成頁可以重新付款
+    if (order.payment_method === 'linepay') {
+      paying.value = true
+      try {
+        const pay = await startLinePay(res.id)
+        if (pay.paymentUrl) {
+          window.location.href = pay.paymentUrl
+          return
+        }
+      } catch (e) {
+        router.replace({ path: '/done', query: { pay: 'error', oid: res.id, msg: e.message } })
+        return
+      }
+    }
     router.replace('/done')
   } catch (e) {
     // 資料庫回傳的中文原因（例如商品已下架、未開放下單）直接顯示；其他錯誤顯示通用訊息
     submitError.value = /[\u4e00-\u9fff]/.test(e?.message || '') ? e.message : '訂單送出失敗，請檢查網路後再試一次'
   } finally {
-    submitting.value = false
+    if (!paying.value) submitting.value = false
   }
 }
 </script>
@@ -216,7 +235,8 @@ async function submit() {
       </div>
       <p v-if="submitError" class="submit-error" role="alert">{{ submitError }}</p>
       <button type="button" class="btn-primary" :disabled="submitting" @click="submit">
-        <template v-if="submitting"><span class="spinner" aria-hidden="true" /> 送出中…</template>
+        <template v-if="paying"><span class="spinner" aria-hidden="true" /> 前往 LINE Pay…</template>
+        <template v-else-if="submitting"><span class="spinner" aria-hidden="true" /> 送出中…</template>
         <template v-else>送出訂單 <AppIcon name="arrow-right" /></template>
       </button>
     </footer>

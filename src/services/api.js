@@ -177,7 +177,7 @@ export async function deleteBanner(id) {
 
 /* ---------- 團購設定 ---------- */
 // { logo_url, community_name, order_open_at, order_close_at（datetime-local 字串）,
-//   delivery_dates: ['YYYY-MM-DD'], payment_methods: { cash: { enabled, label }, ecpay: { enabled, label } } }
+//   delivery_dates: ['YYYY-MM-DD'], payment_methods: { cash: { enabled, label }, linepay: { enabled, label } } }
 
 export async function fetchSettings() {
   if (!supabase) {
@@ -266,6 +266,69 @@ export async function updateOrderStatus(id, status) {
     return
   }
   const { error } = await supabase.from('orders').update({ status }).eq('id', id)
+  if (error) throw error
+}
+
+/* ---------- LINE Pay ---------- */
+// 由 Supabase Edge Functions（supabase/functions/linepay-*）向 LINE Pay 建立付款、確認付款
+
+// 回傳 { paymentUrl } 或 { paid: true }
+export async function startLinePay(orderId) {
+  if (!supabase) {
+    // 示範模式：不連 LINE Pay，直接模擬「付款完成後導回」
+    return { paymentUrl: `/done?pay=linepay&oid=${encodeURIComponent(orderId)}&transactionId=1234567890123456789` }
+  }
+  const { data, error } = await supabase.functions.invoke('linepay-request', {
+    body: { order_id: orderId, return_base: window.location.origin },
+  })
+  if (error) {
+    let msg = ''
+    try {
+      msg = (await error.context?.json())?.error
+    } catch {
+      /* ignore */
+    }
+    throw new Error(msg || '無法連線到 LINE Pay，請稍後再試')
+  }
+  return data
+}
+
+// 回傳 { status: 'paid' } 或 { status: 'failed', message }
+export async function confirmLinePay(orderId, transactionId) {
+  if (!supabase) {
+    await wait(600)
+    const o = db().orders.find((x) => x.id === orderId)
+    if (o) {
+      o.payment_status = 'paid'
+      save()
+    }
+    return { status: 'paid' }
+  }
+  const { data, error } = await supabase.functions.invoke('linepay-confirm', {
+    body: { order_id: orderId, transaction_id: String(transactionId) },
+  })
+  if (error) {
+    let body = null
+    try {
+      body = await error.context?.json()
+    } catch {
+      /* ignore */
+    }
+    return { status: 'failed', message: body?.message || '付款確認失敗，請稍後再試' }
+  }
+  return data
+}
+
+// 後台手動改付款狀態（例如現金尚未收到、或線下補收）
+export async function updateOrderPayment(id, payment_status) {
+  const paid_at = payment_status === 'paid' ? new Date().toISOString() : null
+  if (!supabase) {
+    const o = db().orders.find((x) => x.id === id)
+    if (o) Object.assign(o, { payment_status, paid_at })
+    save()
+    return
+  }
+  const { error } = await supabase.from('orders').update({ payment_status, paid_at }).eq('id', id)
   if (error) throw error
 }
 

@@ -192,7 +192,7 @@ async function removeBanner(b) {
             maxlength="20"
             @input="touch"
           />
-          <p class="hint">{{ d.id === 'cash' ? '現金 / 線下付款' : '綠界線上付款' }}</p>
+          <p class="hint">{{ d.id === 'cash' ? '現金 / 線下付款' : 'LINE Pay 線上付款' }}</p>
           <p v-if="errors['pay_' + d.id]" class="error" role="alert">{{ errors['pay_' + d.id] }}</p>
         </div>
         <button
