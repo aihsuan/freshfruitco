@@ -20,11 +20,11 @@ watch(
       document.addEventListener('keydown', onKey)
       document.body.style.overflow = 'hidden'
       await nextTick()
-      panel.value?.querySelector('input:not([type=file]), select, textarea')?.focus()
+      panel.value?.querySelector('input:not([type=file]), select, textarea')?.focus({ preventScroll: true })
     } else {
       document.removeEventListener('keydown', onKey)
       document.body.style.overflow = ''
-      lastFocus?.focus?.()
+      lastFocus?.focus?.({ preventScroll: true })
     }
   },
 )

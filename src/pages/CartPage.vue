@@ -40,11 +40,12 @@ async function askRemove(line) {
   lastFocus = document.activeElement
   confirming.value = line
   await nextTick()
-  cancelBtn.value?.focus()
+  // preventScroll：對話框還在滑入時移動焦點，瀏覽器會捲動整頁去「找」按鈕，造成畫面跳動
+  cancelBtn.value?.focus({ preventScroll: true })
 }
 function closeConfirm() {
   confirming.value = null
-  lastFocus?.focus?.()
+  lastFocus?.focus?.({ preventScroll: true })
 }
 function confirmRemove() {
   cart.remove(confirming.value.product.id)
