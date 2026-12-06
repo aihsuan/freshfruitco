@@ -483,8 +483,7 @@ async function submit() {
   color: var(--muted);
 }
 .scroll {
-  flex: 1;
-  overflow-y: auto;
+  flex: 1 0 auto;
   margin: 0;
   padding: 12px 22px 24px;
 }
@@ -632,9 +631,14 @@ async function submit() {
 }
 
 .dock {
-  padding: 16px 22px calc(14px + var(--safe-bottom));
+  position: sticky;
+  bottom: 0;
+  z-index: 8;
+  background: rgba(247, 241, 231, 0.92);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
   border-top: 1px solid var(--line);
-  background: var(--bg);
+  padding: 12px 22px calc(10px + var(--safe-bottom));
 }
 .sum {
   display: flex;

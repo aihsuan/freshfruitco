@@ -198,8 +198,12 @@ onMounted(async () => {
 }
 
 .confirm-root {
-  position: absolute;
-  inset: 0;
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: min(100%, 480px);
+  transform: translateX(-50%);
   z-index: 30;
   display: flex;
   align-items: flex-end;
@@ -289,8 +293,7 @@ onMounted(async () => {
   font-size: 0.92rem;
 }
 .scroll {
-  flex: 1;
-  overflow-y: auto;
+  flex: 1 0 auto;
   padding: 8px 20px 24px;
 }
 .list {
@@ -391,9 +394,14 @@ h2 {
 }
 
 .dock {
-  padding: 16px 20px calc(14px + var(--safe-bottom));
+  position: sticky;
+  bottom: 0;
+  z-index: 8;
+  background: rgba(247, 241, 231, 0.92);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
   border-top: 1px solid var(--line);
-  background: var(--bg);
+  padding: 12px 20px calc(10px + var(--safe-bottom));
 }
 .sum {
   display: flex;

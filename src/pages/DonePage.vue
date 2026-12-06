@@ -142,8 +142,7 @@ const lead = computed(() => {
 
 <style scoped>
 .scroll {
-  flex: 1;
-  overflow-y: auto;
+  flex: 1 0 auto;
   padding: 56px 22px 24px;
   text-align: center;
 }
@@ -241,9 +240,16 @@ dd {
   white-space: pre-wrap;
 }
 .dock {
+  position: sticky;
+  bottom: 0;
+  z-index: 8;
+  background: rgba(247, 241, 231, 0.92);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border-top: 1px solid var(--line);
   display: grid;
   gap: 10px;
-  padding: 16px 22px calc(14px + var(--safe-bottom));
+  padding: 12px 22px calc(10px + var(--safe-bottom));
 }
 .badge.wait {
   color: var(--primary-ink);

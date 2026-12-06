@@ -354,8 +354,8 @@ watch(
         @animationend="bump = false"
       >
         <template v-if="cart.count > 0">
-          <span class="cta-main">前往購物車 <AppIcon name="arrow-right" /></span>
-          <span class="cta-sub num">{{ cart.count }} 件 · {{ money(cart.total) }}</span>
+          <span class="cta-main"><AppIcon name="bag" :size="20" /> 前往購物車</span>
+          <span class="cta-sub num">{{ cart.count }} 件 · {{ money(cart.total) }} <AppIcon name="arrow-right" :size="18" /></span>
         </template>
         <span v-else class="cta-main"><AppIcon name="bag" /> 選購商品加入購物車</span>
       </button>
@@ -365,11 +365,8 @@ watch(
 
 <style scoped>
 .scroll {
-  flex: 1;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  padding: 0 14px 32px;
-  scrollbar-width: none;
+  flex: 1 0 auto;
+  padding: 0 14px 28px;
 }
 .scroll::-webkit-scrollbar {
   display: none;
@@ -818,8 +815,12 @@ watch(
   font-size: 1.2rem;
 }
 .share-sheet {
-  position: absolute;
-  inset: 0;
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: min(100%, 480px);
+  transform: translateX(-50%);
   z-index: 20;
   display: flex;
   align-items: flex-end;
@@ -894,16 +895,26 @@ watch(
 .fade-up-leave-to .share-card {
   transform: translateY(30%);
 }
+/* 底部列：像後台的選單列，細細一條固定在畫面底部 */
 .dock {
-  position: relative;
-  padding: 12px 14px calc(14px + var(--safe-bottom));
-  background: linear-gradient(transparent, var(--bg) 35%);
-  margin-top: -24px;
+  position: sticky;
+  bottom: 0;
+  z-index: 8;
+  background: rgba(247, 241, 231, 0.92);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border-top: 1px solid var(--line);
+  padding: 8px 14px calc(8px + var(--safe-bottom));
 }
 .cart-cta {
-  flex-direction: column;
-  gap: 0;
-  min-height: 66px;
+  justify-content: space-between;
+  min-height: 50px;
+  padding: 0 18px 0 22px;
+  font-size: 1rem;
+  letter-spacing: 0.06em;
+}
+.cart-cta:disabled {
+  justify-content: center;
 }
 .cta-main {
   display: inline-flex;
@@ -911,10 +922,13 @@ watch(
   gap: 8px;
 }
 .cta-sub {
-  font-size: 0.86rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.9rem;
   font-weight: 500;
-  letter-spacing: 0.04em;
-  opacity: 0.9;
+  letter-spacing: 0.02em;
+  opacity: 0.95;
 }
 .cart-cta.bump {
   animation: bump 360ms var(--ease-spring);
