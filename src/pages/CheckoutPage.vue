@@ -6,8 +6,8 @@ import { useCommunity } from '../composables/useCommunity'
 import { useSiteStore } from '../stores/site'
 import { normalizePayments, PAYMENT_DEFAULTS } from '../utils/payments'
 import { FEATURES } from '../config/features'
-import { submitOrder, startLinePay } from '../services/api'
-import { saveLastOrder } from '../utils/lastOrder'
+import { submitOrder, startLinePay, cancelPendingPayment } from '../services/api'
+import { saveLastOrder, savePendingPay } from '../utils/lastOrder'
 import { money } from '../utils/format'
 import PageHeader from '../components/PageHeader.vue'
 import AppIcon from '../components/AppIcon.vue'
@@ -111,11 +111,9 @@ async function submit() {
       payment_status: res.payment_status || (order.payment_method === 'cash' ? 'paid' : 'unpaid'),
       date_label: dateLabel,
     }
-    saveLastOrder(saved)
-    cart.clear()
-
-    // LINE Pay：訂單已成立，接著前往 LINE Pay 付款；失敗也沒關係，完成頁可以重新付款
+    // LINE Pay：付款成功才成立訂單。購物車先保留，付款失敗或取消可以直接再試
     if (order.payment_method === 'linepay') {
+      savePendingPay({ ...saved, payment_token: res.payment_token })
       paying.value = true
       try {
         const pay = await startLinePay(res.id)
@@ -123,11 +121,17 @@ async function submit() {
           window.location.href = pay.paymentUrl
           return
         }
+        throw new Error('無法連線到 LINE Pay，請稍後再試')
       } catch (e) {
-        router.replace({ path: '/done', query: { pay: 'error', oid: res.id, msg: e.message } })
+        await cancelPendingPayment(res.id, res.payment_token)
+        paying.value = false
+        submitError.value = `${e.message || '無法連線到 LINE Pay'}，訂單未成立。可以稍後再試，或改用其他付款方式。`
         return
       }
     }
+
+    saveLastOrder(saved)
+    cart.clear()
     router.replace('/done')
   } catch (e) {
     // 資料庫回傳的中文原因（例如商品已下架、未開放下單）直接顯示；其他錯誤顯示通用訊息

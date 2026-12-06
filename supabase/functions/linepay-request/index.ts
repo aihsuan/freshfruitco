@@ -4,6 +4,7 @@
 //   LINEPAY_CHANNEL_ID、LINEPAY_CHANNEL_SECRET、LINEPAY_ENV（sandbox 或 production）、
 //   ALLOWED_ORIGINS（允許付款後導回的網站，逗號分隔，例如 https://xxx.workers.dev,http://localhost:5173）
 // 金額一律讀資料庫的訂單，不採信前端傳來的數字。
+// 只處理「等待付款」(awaiting_payment) 的訂單；付款成功前不算正式訂單。
 import { createClient } from 'npm:@supabase/supabase-js@2'
 
 const env = (k: string) => Deno.env.get(k) ?? ''
@@ -65,6 +66,7 @@ Deno.serve(async (req) => {
     if (!o) return json({ error: '找不到訂單' }, 404, origin)
     if (o.payment_method !== 'linepay') return json({ error: '這筆訂單不是 LINE Pay 付款' }, 400, origin)
     if (o.payment_status === 'paid') return json({ paid: true }, 200, origin)
+    if (o.status !== 'awaiting_payment') return json({ error: '付款已逾時或取消，請回購物車重新下單' }, 409, origin)
 
     // 每次付款請求用新的單號（LINE Pay 不接受重複的 orderId），方便客人取消後重新付款
     const ref = `${o.id}-${Date.now().toString(36)}`
@@ -86,6 +88,7 @@ Deno.serve(async (req) => {
     })
     if (result.returnCode !== '0000') {
       console.error('LINE Pay request failed', result.returnCode, result.returnMessage)
+      await db.rpc('release_order', { p_order_id: o.id })
       return json({ error: `LINE Pay 付款建立失敗（${result.returnCode}）` }, 502, origin)
     }
 

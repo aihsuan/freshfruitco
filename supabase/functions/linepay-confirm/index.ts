@@ -1,6 +1,7 @@
 // LINE Pay：客人在 LINE Pay 授權後導回網站，由這裡向 LINE Pay 確認並請款
 // 呼叫：POST { order_id, transaction_id }  →  { status: 'paid' } 或 { status: 'failed', message }
-// 只有 LINE Pay 確認成功（returnCode 0000）才會把訂單標記為已付款。
+// 只有 LINE Pay 確認成功（returnCode 0000）才會成立訂單（狀態改為待確認、標記已付款）；
+// 失敗則取消並把保留的數量還回去。
 // 需要的 Secrets 與 linepay-request 相同。
 import { createClient } from 'npm:@supabase/supabase-js@2'
 
@@ -60,6 +61,9 @@ Deno.serve(async (req) => {
     if (error) throw error
     if (!o) return json({ status: 'failed', message: '找不到訂單' }, 404, origin)
     if (o.payment_status === 'paid') return json({ status: 'paid' }, 200, origin)
+    if (o.status !== 'awaiting_payment') {
+      return json({ status: 'failed', message: '付款已逾時，訂單未成立，請重新下單' }, 200, origin)
+    }
 
     // 交易序號必須是這筆訂單最近一次建立的付款，避免拿別筆交易來確認
     if (o.linepay_transaction_id !== String(transaction_id)) {
@@ -69,10 +73,17 @@ Deno.serve(async (req) => {
     const result = await linePay(`/v4/payments/${transaction_id}/confirm`, { amount: o.total, currency: 'TWD' })
     if (result.returnCode !== '0000') {
       console.error('LINE Pay confirm failed', result.returnCode, result.returnMessage)
-      return json({ status: 'failed', message: `付款未完成（${result.returnCode}）` }, 200, origin)
+      await db.rpc('release_order', { p_order_id: o.id })
+      return json({ status: 'failed', message: `付款未完成（${result.returnCode}），訂單未成立` }, 200, origin)
     }
 
-    await db.from('orders').update({ payment_status: 'paid', paid_at: new Date().toISOString() }).eq('id', o.id)
+    // 付款成功 → 成立訂單
+    const { error: upErr } = await db
+      .from('orders')
+      .update({ status: 'pending', payment_status: 'paid', paid_at: new Date().toISOString() })
+      .eq('id', o.id)
+      .eq('status', 'awaiting_payment')
+    if (upErr) throw upErr
     return json({ status: 'paid' }, 200, origin)
   } catch (e) {
     console.error(e)

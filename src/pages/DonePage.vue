@@ -4,86 +4,66 @@ import { useRoute, useRouter } from 'vue-router'
 import { money } from '../utils/format'
 import AppIcon from '../components/AppIcon.vue'
 import { paymentLabel } from '../utils/payments'
-import { loadLastOrder, saveLastOrder } from '../utils/lastOrder'
-import { confirmLinePay, startLinePay } from '../services/api'
+import { loadLastOrder, saveLastOrder, loadPendingPay, clearPendingPay } from '../utils/lastOrder'
+import { confirmLinePay, cancelPendingPayment } from '../services/api'
+import { useCartStore } from '../stores/cart'
 
 const route = useRoute()
 const router = useRouter()
+const cart = useCartStore()
 const order = ref(loadLastOrder())
 
-// 付款狀態：done（一般完成）、confirming（向 LINE Pay 確認中）、paid、failed、cancelled
+// 狀態：done（完成）、confirming（向 LINE Pay 確認中）、failed（付款失敗）、cancelled（取消付款）
 const state = ref('done')
 const message = ref('')
-const retrying = ref(false)
-
-const oid = computed(() => (typeof route.query.oid === 'string' ? route.query.oid : order.value?.id))
-const needsPay = computed(
-  () => order.value?.payment_method === 'linepay' && order.value?.payment_status !== 'paid' && state.value !== 'confirming',
-)
-
-function markPaid() {
-  if (order.value && order.value.id === oid.value) {
-    order.value = { ...order.value, payment_status: 'paid' }
-    saveLastOrder(order.value)
-  }
-}
+const notPlaced = computed(() => state.value === 'failed' || state.value === 'cancelled')
 
 onMounted(async () => {
   const q = route.query
+  const pending = loadPendingPay()
+  const oid = typeof q.oid === 'string' ? q.oid : pending?.id
+
   if (q.pay === 'linepay' && q.transactionId) {
     state.value = 'confirming'
-    const r = await confirmLinePay(oid.value, q.transactionId)
+    const r = await confirmLinePay(oid, q.transactionId)
     if (r.status === 'paid') {
-      state.value = 'paid'
-      markPaid()
+      // 付款成功：訂單成立，清空購物車
+      if (pending && pending.id === oid) {
+        const { payment_token, ...o } = pending
+        order.value = { ...o, payment_status: 'paid' }
+        saveLastOrder(order.value)
+      } else {
+        order.value = null
+      }
+      clearPendingPay()
+      cart.clear()
+      state.value = 'done'
     } else {
+      if (pending?.id === oid) await cancelPendingPayment(oid, pending.payment_token)
+      clearPendingPay()
       state.value = 'failed'
-      message.value = r.message || '付款未完成'
+      message.value = r.message || '付款未完成，訂單未成立'
     }
     router.replace({ path: '/done' })
   } else if (q.pay === 'cancel') {
+    if (pending?.id === oid) await cancelPendingPayment(oid, pending.payment_token)
+    clearPendingPay()
     state.value = 'cancelled'
-    router.replace({ path: '/done' })
-  } else if (q.pay === 'error') {
-    state.value = 'failed'
-    message.value = typeof q.msg === 'string' ? q.msg : '無法前往 LINE Pay'
     router.replace({ path: '/done' })
   }
 })
-
-// 稍後付款 / 重新付款
-async function payNow() {
-  retrying.value = true
-  message.value = ''
-  try {
-    const r = await startLinePay(order.value.id)
-    if (r.paid) {
-      state.value = 'paid'
-      markPaid()
-    } else if (r.paymentUrl) {
-      window.location.href = r.paymentUrl
-      return
-    }
-  } catch (e) {
-    state.value = 'failed'
-    message.value = e.message
-  }
-  retrying.value = false
-}
 
 const heading = computed(
   () =>
     ({
       confirming: '確認付款中…',
-      paid: '付款完成',
-      failed: '訂單已成立，尚未付款',
-      cancelled: '已取消付款，訂單已保留',
-    })[state.value] || (needsPay.value ? '訂單已成立，尚未付款' : '訂單已送出'),
+      failed: '付款未完成，訂單未成立',
+      cancelled: '已取消付款，訂單未成立',
+    })[state.value] || '訂單已送出',
 )
 const lead = computed(() => {
   if (state.value === 'confirming') return '正在向 LINE Pay 確認，請不要關閉頁面'
-  if (state.value === 'paid') return '謝謝你的訂購，我們會在出貨日送到社區。'
-  if (needsPay.value) return '可以現在付款，也可以稍後回到這一頁再付款。'
+  if (notPlaced.value) return '購物車的商品都還在，可以再試一次或改用其他付款方式。'
   return '謝謝你的訂購，我們會在出貨日送到社區。'
 })
 </script>
@@ -91,15 +71,15 @@ const lead = computed(() => {
 <template>
   <div>
     <div class="scroll">
-      <div class="badge" :class="{ wait: needsPay || state === 'confirming' }">
+      <div class="badge" :class="{ wait: notPlaced || state === 'confirming' }">
         <span v-if="state === 'confirming'" class="spinner" aria-hidden="true" />
-        <AppIcon v-else :name="needsPay ? 'clock' : 'check'" :size="40" />
+        <AppIcon v-else :name="notPlaced ? 'x' : 'check'" :size="40" />
       </div>
       <h1 aria-live="polite">{{ heading }}</h1>
       <p class="lead">{{ lead }}</p>
       <p v-if="message" class="pay-msg" role="alert">{{ message }}</p>
 
-      <section v-if="order" class="receipt" aria-label="訂單摘要">
+      <section v-if="order && state === 'done'" class="receipt" aria-label="訂單摘要">
         <dl>
           <div><dt>訂單編號</dt><dd class="num">{{ order.id }}</dd></div>
           <div><dt>社區 / 戶別</dt><dd>{{ order.community }} {{ order.unit }}</dd></div>
@@ -108,7 +88,7 @@ const lead = computed(() => {
           <div><dt>付款方式</dt><dd>{{ paymentLabel(order) }}</dd></div>
           <div v-if="order.payment_method === 'linepay'">
             <dt>付款狀態</dt>
-            <dd :class="order.payment_status === 'paid' ? 'paid' : 'unpaid'">{{ order.payment_status === 'paid' ? '已付款' : '未付款' }}</dd>
+            <dd class="paid">已付款</dd>
           </div>
         </dl>
         <ul class="items">
@@ -124,11 +104,11 @@ const lead = computed(() => {
     </div>
 
     <footer class="dock">
-      <button v-if="needsPay" type="button" class="btn-primary linepay" :disabled="retrying" @click="payNow">
-        <span v-if="retrying" class="spinner small" aria-hidden="true" />
-        {{ retrying ? '前往 LINE Pay…' : '使用 LINE Pay 付款' }}
-      </button>
-      <button type="button" :class="needsPay ? 'btn-ghost' : 'btn-primary'" @click="router.replace('/')">繼續選購</button>
+      <template v-if="notPlaced">
+        <button type="button" class="btn-primary" @click="router.replace('/checkout')">回到結帳重新付款</button>
+        <button type="button" class="btn-ghost" @click="router.replace('/cart')">查看購物車</button>
+      </template>
+      <button v-else-if="state === 'done'" type="button" class="btn-primary" @click="router.replace('/')">繼續選購</button>
     </footer>
   </div>
 </template>

@@ -233,9 +233,18 @@ export async function submitOrder(order) {
       p.sold = (p.sold || 0) + i.qty
     }
     const payment_status = order.payment_method === 'cash' ? 'paid' : 'unpaid'
-    d.orders.push({ ...order, id, created_at: new Date().toISOString(), status: 'pending', payment_status })
+    const isLinePay = order.payment_method === 'linepay'
+    const payment_token = isLinePay ? crypto.randomUUID() : null
+    d.orders.push({
+      ...order,
+      id,
+      created_at: new Date().toISOString(),
+      status: isLinePay ? 'awaiting_payment' : 'pending',
+      payment_status,
+      payment_token,
+    })
     save()
-    return { id, total: order.total, payment_label: order.payment_label, payment_status }
+    return { id, total: order.total, payment_label: order.payment_label, payment_status, payment_token }
   }
   const { data, error } = await supabase.rpc('place_order', {
     payload: {
@@ -250,9 +259,14 @@ export async function submitOrder(order) {
   return data
 }
 
+// 後台只看正式訂單：LINE Pay 等待付款中、已取消（付款失敗或逾時）的不算
 export async function fetchOrders() {
-  if (!supabase) return clone(db().orders)
-  const { data, error } = await supabase.from('orders').select('*').order('created_at')
+  if (!supabase) return clone(db().orders.filter((o) => !['awaiting_payment', 'cancelled'].includes(o.status)))
+  const { data, error } = await supabase
+    .from('orders')
+    .select('*')
+    .not('status', 'in', '(awaiting_payment,cancelled)')
+    .order('created_at')
   if (error) throw error
   return data
 }
@@ -298,10 +312,9 @@ export async function confirmLinePay(orderId, transactionId) {
   if (!supabase) {
     await wait(600)
     const o = db().orders.find((x) => x.id === orderId)
-    if (o) {
-      o.payment_status = 'paid'
-      save()
-    }
+    if (!o || o.status !== 'awaiting_payment') return { status: 'failed', message: '付款已逾時，訂單未成立，請重新下單' }
+    Object.assign(o, { status: 'pending', payment_status: 'paid' })
+    save()
     return { status: 'paid' }
   }
   const { data, error } = await supabase.functions.invoke('linepay-confirm', {
@@ -317,6 +330,25 @@ export async function confirmLinePay(orderId, transactionId) {
     return { status: 'failed', message: body?.message || '付款確認失敗，請稍後再試' }
   }
   return data
+}
+
+// 取消等待付款的 LINE Pay 訂單（客人按取消、付款失敗、或連不到 LINE Pay），保留的數量會還回去
+export async function cancelPendingPayment(orderId, token) {
+  if (!orderId || !token) return
+  if (!supabase) {
+    const d = db()
+    const o = d.orders.find((x) => x.id === orderId && x.payment_token === token && x.status === 'awaiting_payment')
+    if (o) {
+      for (const i of o.items) {
+        const p = d.products.find((x) => x.id === i.product_id)
+        if (p) p.sold = Math.max(0, (p.sold || 0) - i.qty)
+      }
+      o.status = 'cancelled'
+      save()
+    }
+    return
+  }
+  await supabase.rpc('cancel_pending_payment', { p_order_id: orderId, p_token: token })
 }
 
 // 後台手動改付款狀態（例如現金尚未收到、或線下補收）
