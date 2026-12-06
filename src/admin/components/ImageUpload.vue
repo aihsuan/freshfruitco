@@ -57,7 +57,7 @@ async function onFile(e) {
     <input :id="id" type="file" accept="image/*" class="sr-only" :disabled="busy" @change="onFile" />
     <p class="hint">
       建議尺寸 <strong class="num">{{ spec.width }} × {{ spec.height }} px</strong>（{{ spec.ratio }}），{{ spec.formats }}。
-      {{ mode === 'cover' ? '上傳後會自動置中裁切成這個比例。' : '上傳後會等比縮放、保留透明背景。' }}
+      {{ { cover: '上傳後會自動置中裁切成這個比例。', pad: '上傳後會完整縮進這個比例，不會裁切，空白處補上圖片邊緣的顏色。' }[mode] || '上傳後會等比縮放、保留透明背景。' }}
     </p>
     <p v-if="note" class="hint ok" role="status">{{ note }}</p>
     <p v-if="error" class="error" role="alert">{{ error }}</p>

@@ -538,7 +538,7 @@ async function removeBanner(b) {
         <p class="hint">把社區網址貼到 LINE、Facebook 時顯示的縮圖與文字。</p>
         <div class="field">
           <span class="label">分享圖</span>
-          <ImageUpload id="s-share" v-model="settings.share_image_url" :spec="MEDIA.share" folder="share" label="上傳分享圖" @update:model-value="touch" />
+          <ImageUpload id="s-share" v-model="settings.share_image_url" :spec="MEDIA.share" mode="pad" folder="share" label="上傳分享圖" @update:model-value="touch" />
           <button v-if="settings.share_image_url" type="button" class="btn ghost small" @click="(settings.share_image_url = ''), touch()">移除分享圖</button>
         </div>
         <div class="field flush">
@@ -825,7 +825,7 @@ async function removeBanner(b) {
 }
 .og-preview {
   display: grid;
-  grid-template-columns: 96px 1fr;
+  grid-template-columns: 1fr 72px;
   gap: 10px;
   align-items: center;
   margin: 12px 0 8px;
@@ -834,8 +834,9 @@ async function removeBanner(b) {
   background: #c8f0a0;
 }
 .og-preview img {
-  width: 96px;
-  aspect-ratio: 1.91;
+  order: 2;
+  width: 72px;
+  aspect-ratio: 1;
   border-radius: 8px;
   object-fit: cover;
   background: #fff;
