@@ -374,7 +374,7 @@ async function submit() {
         </div>
         <div class="field">
           <label for="f-unit" class="label">戶別</label>
-          <input id="f-unit" v-model="form.unit" class="input" :class="{ invalid: errors.unit }" placeholder="例 A棟 8F-2" :aria-invalid="!!errors.unit" aria-describedby="e-unit" />
+          <input id="f-unit" v-model="form.unit" class="input" :class="{ invalid: errors.unit }" placeholder="例 A8 或 A8-2" :aria-invalid="!!errors.unit" aria-describedby="e-unit" />
           <p id="e-unit" class="error" role="alert">{{ errors.unit }}</p>
         </div>
       </template>

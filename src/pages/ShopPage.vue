@@ -321,7 +321,7 @@ watch(
             <label for="lk-id" class="lk-label">訂單編號</label>
             <input id="lk-id" v-model="lk.id" class="lk-input num" :placeholder="`例 ${idPrefix}001123`" autocapitalize="none" autocomplete="off" />
             <label for="lk-key" class="lk-label">{{ lookupKeyLabel }}</label>
-            <input id="lk-key" v-model="lk.key" class="lk-input" :placeholder="lookupKeyLabel === '戶別' ? '例 A棟 8F-2' : '下單時填的姓名'" autocomplete="off" />
+            <input id="lk-key" v-model="lk.key" class="lk-input" :placeholder="lookupKeyLabel === '戶別' ? '例 A8 或 A8-2' : '下單時填的姓名'" autocomplete="off" />
             <p v-if="lk.error" class="lk-error" role="alert">{{ lk.error }}</p>
             <button type="submit" class="btn-primary lk-btn" :disabled="lk.busy">{{ lk.busy ? '查詢中…' : '查詢' }}</button>
           </form>

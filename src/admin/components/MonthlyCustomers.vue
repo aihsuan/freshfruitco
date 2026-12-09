@@ -39,7 +39,7 @@ const community = computed(() => store.current)
 // 名單用來比對的欄位，依社區的訂購格式
 const form = computed(() => community.value?.order_form || 'unit')
 const keyLabel = computed(() => ({ office: '訂購人', delivery: '訂購人電話', unit: '戶別' })[form.value])
-const keyHolder = computed(() => ({ office: '例 陳經理', delivery: '例 0912345678', unit: '例 A棟 8F-2' })[form.value])
+const keyHolder = computed(() => ({ office: '例 陳經理', delivery: '例 0912345678', unit: '例 A8 或 A8-2' })[form.value])
 const monthlyOn = computed(() => community.value?.payment_methods?.monthly?.enabled)
 
 const members = ref([])
