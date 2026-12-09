@@ -168,7 +168,7 @@ export const customerKey = (o) =>
   o.buyer_phone
     ? `tel|${o.buyer_phone}`
     : o.unit
-      ? `${o.community_id || o.community}|${o.unit}`
+      ? `${o.community_id || o.community}|${o.sub_community || ''}|${o.unit}`
       : `${o.community_id || o.community}|name|${String(o.customer_name || '').replace(/\s/g, '').toLowerCase()}`
 
 export const STATUS = {

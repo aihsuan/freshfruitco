@@ -84,6 +84,7 @@ const place = computed(() => {
   const o = props.order
   if (o.buyer_name) return o.has_recipient ? o.recipient_district : o.buyer_district
   if (!o.unit) return o.deliver_by ? `${o.deliver_by} 前送達` : ''
+  if (o.sub_community) return o.customer_name ? `${o.sub_community} ${o.unit}` : o.sub_community
   return o.customer_name ? o.unit : ''
 })
 async function cancelOrder() {
@@ -239,7 +240,10 @@ async function advance() {
             <div v-if="order.deliver_by"><dt>送達時間</dt><dd class="num">{{ order.deliver_by }} 前</dd></div>
             <div><dt>社區</dt><dd>{{ order.community }}</dd></div>
           </template>
-          <div v-else><dt>社區 / 戶別</dt><dd>{{ order.community }} {{ order.unit }}</dd></div>
+          <template v-else>
+            <div v-if="order.sub_community"><dt>社區</dt><dd>{{ order.sub_community }}<small class="muted-note">（{{ order.community }}）</small></dd></div>
+            <div><dt>{{ order.sub_community ? '戶別' : '社區 / 戶別' }}</dt><dd>{{ order.sub_community ? '' : `${order.community} ` }}{{ order.unit }}</dd></div>
+          </template>
           <div><dt>出貨日期</dt><dd class="num">{{ order.delivery_date }}</dd></div>
           <div>
             <dt>付款方式</dt>
@@ -565,5 +569,10 @@ dd {
 }
 .detail .btn {
   width: 100%;
+}
+.muted-note {
+  margin-left: 4px;
+  color: var(--muted);
+  font-size: 0.82rem;
 }
 </style>

@@ -39,6 +39,7 @@ const saved = JSON.parse(localStorage.getItem(PROFILE_KEY) || '{}')
 const form = reactive({
   name: saved.name || '',
   unit: saved.unit || '',
+  sub_community: saved.sub_community || '',
   office_name: saved.office_name || '',
   deliver_by: '',
   date: '',
@@ -56,6 +57,16 @@ const form = reactive({
   recipient_district: '',
   recipient_address: '',
 })
+// 子社區：多個社區共用時才顯示「社區名稱」選單（只列後台設定的名稱）
+const subs = computed(() => (!isDelivery.value && !isOffice.value ? site.community?.sub_communities || [] : []))
+watch(
+  subs,
+  (list) => {
+    if (form.sub_community && !list.includes(form.sub_community)) form.sub_community = ''
+    if (!form.sub_community && list.length === 1) form.sub_community = list[0]
+  },
+  { immediate: true },
+)
 const errors = reactive({})
 
 // 真人驗證（Cloudflare Turnstile）：大多數人看不到，只有需要時才出現勾選框
@@ -148,6 +159,7 @@ const rules = computed(() => {
   } else if (isOffice.value) {
     r.office_name = () => (filled(form.office_name) ? '' : '請輸入訂購人')
   } else {
+    if (subs.value.length) r.sub_community = () => (form.sub_community ? '' : '請選擇社區名稱')
     if (FEATURES.collectName) r.name = () => (filled(form.name) ? '' : '請輸入訂購人姓名')
     r.unit = () => (filled(form.unit) ? '' : '請輸入戶別')
   }
@@ -180,6 +192,7 @@ const focusId = (key) =>
     buyer_address: form.buyer_city ? (form.buyer_district ? 'f-buyer-address' : 'f-buyer-district') : 'f-buyer-city',
     recipient_address: form.recipient_city ? (form.recipient_district ? 'f-recipient-address' : 'f-recipient-district') : 'f-recipient-city',
     office_name: 'f-office-name',
+    sub_community: 'f-sub-community',
   })[key] || `f-${key.replace('_', '-')}`
 
 async function submit() {
@@ -207,6 +220,7 @@ async function submit() {
       community: community.value,
       customer_name: delivery ? form.buyer_name.trim() : office ? form.office_name.trim() : FEATURES.collectName ? form.name.trim() : '',
       unit: delivery || office ? '' : form.unit.trim(),
+      sub_community: !delivery && !office && subs.value.length ? form.sub_community : '',
       deliver_by: office ? form.deliver_by : '',
       delivery_date: form.date,
       payment_method: form.payment,
@@ -253,6 +267,7 @@ async function submit() {
       JSON.stringify({
         name: FEATURES.collectName ? form.name.trim() : '',
         unit: delivery || office ? saved.unit || '' : order.unit,
+        sub_community: order.sub_community || saved.sub_community || '',
         office_name: office ? order.customer_name : saved.office_name || '',
         payment: order.payment_method,
         ...(delivery
@@ -341,6 +356,17 @@ async function submit() {
 
       <!-- 格式 1：社區取貨 -->
       <template v-else-if="!isDelivery">
+        <div v-if="subs.length" class="field">
+          <label for="f-sub-community" class="label">社區名稱</label>
+          <div class="select-wrap">
+            <select id="f-sub-community" v-model="form.sub_community" class="input" :class="{ invalid: errors.sub_community, placeholder: !form.sub_community }" :aria-invalid="!!errors.sub_community" aria-describedby="e-sub-community">
+              <option value="" disabled>請選擇社區</option>
+              <option v-for="n in subs" :key="n" :value="n">{{ n }}</option>
+            </select>
+            <AppIcon name="chevron-down" class="select-icon" />
+          </div>
+          <p id="e-sub-community" class="error" role="alert">{{ errors.sub_community }}</p>
+        </div>
         <div v-if="FEATURES.collectName" class="field">
           <label for="f-name" class="label">訂購人</label>
           <input id="f-name" v-model="form.name" class="input" :class="{ invalid: errors.name }" placeholder="請輸入姓名" autocomplete="name" :aria-invalid="!!errors.name" aria-describedby="e-name" />

@@ -42,7 +42,7 @@ const byCustomer = computed(() => {
     if (!map.has(k))
       map.set(k, {
         key: k,
-        unit: o.buyer_phone ? o.buyer_name : o.unit || o.customer_name,
+        unit: o.buyer_phone ? o.buyer_name : o.unit ? `${o.sub_community ? o.sub_community + ' ' : ''}${o.unit}` : o.customer_name,
         phone: o.buyer_phone || '',
         community: o.community,
         nameSet: new Set(),

@@ -42,6 +42,7 @@ const blank = () => ({
   contact_phone: '',
   contact_line: '',
   enable_lookup: false,
+  sub_communities: [],
 })
 
 // 目前選的社區的設定（表單）
@@ -93,6 +94,25 @@ const fmtDate = (iso) => {
   return `${d.getMonth() + 1}/${d.getDate()}（${weekday[d.getDay()]}）`
 }
 
+/* 子社區（社區取貨格式）：多個社區共用同一個團購時，前台結帳讓客人選社區名稱 */
+function addSub() {
+  settings.sub_communities = [...(settings.sub_communities || []), '']
+  touch()
+  setTimeout(() => document.getElementById(`sub-${settings.sub_communities.length - 1}`)?.focus(), 0)
+}
+function removeSub(i) {
+  settings.sub_communities = settings.sub_communities.filter((_, k) => k !== i)
+  touch()
+}
+function moveSub(i, d) {
+  const list = [...settings.sub_communities]
+  const j = i + d
+  if (j < 0 || j >= list.length) return
+  ;[list[i], list[j]] = [list[j], list[i]]
+  settings.sub_communities = list
+  touch()
+}
+
 function addDate() {
   if (!newDate.value) return
   if (!settings.delivery_dates.includes(newDate.value)) {
@@ -132,6 +152,11 @@ function validate() {
   if (settings.order_form === 'delivery' && (!Number.isInteger(Number(settings.shipping_fee)) || Number(settings.shipping_fee) < 0))
     errors.fee = '請輸入宅配費（整數，可以是 0）'
   const pm = settings.payment_methods
+  if (settings.order_form === 'unit') {
+    const subs = (settings.sub_communities || []).map((x) => x.trim())
+    if (subs.some((x) => !x)) errors.subs = '子社區名稱不能空白，不需要的請按 ✕ 移除'
+    else if (new Set(subs).size !== subs.length) errors.subs = '子社區名稱不能重複'
+  }
   if (!PAYMENT_DEFAULTS.some((d) => pm[d.id].enabled)) errors.payment = '至少開啟一種付款方式'
   for (const d of PAYMENT_DEFAULTS) if (pm[d.id].enabled && !pm[d.id].label.trim()) errors['pay_' + d.id] = '請輸入付款方式名稱'
   return Object.keys(errors).length === 0
@@ -150,6 +175,7 @@ async function save() {
   try {
     const pm = {}
     for (const d of PAYMENT_DEFAULTS) pm[d.id] = { ...settings.payment_methods[d.id], label: settings.payment_methods[d.id].label.trim() }
+    settings.sub_communities = (settings.sub_communities || []).map((x) => x.trim())
     const saved = await saveCommunity({
       ...clone(settings),
       payment_methods: pm,
@@ -246,6 +272,7 @@ async function createCommunity() {
           contact_phone: src.contact_phone || '',
           contact_line: src.contact_line || '',
           enable_lookup: !!src.enable_lookup,
+          sub_communities: [...(src.sub_communities || [])],
         }
       : { ...blank(), id: undefined }
     const saved = await saveCommunity({
@@ -414,6 +441,26 @@ async function removeBanner(b) {
         </label>
       </div>
       <p class="hint">每種格式都有選填的「備註」欄。</p>
+
+      <template v-if="settings.order_form === 'unit'">
+        <div class="sub-box">
+          <p class="sub-head"><strong>子社區</strong><small>多個社區共用這個團購時使用</small></p>
+          <ul v-if="settings.sub_communities.length" class="subs">
+            <li v-for="(n, i) in settings.sub_communities" :key="i">
+              <label :for="`sub-${i}`" class="sr-only">子社區 {{ i + 1 }} 名稱</label>
+              <input :id="`sub-${i}`" v-model="settings.sub_communities[i]" class="input" :class="{ invalid: errors.subs && !n.trim() }" placeholder="例 陸府森山" maxlength="20" @input="touch" />
+              <button type="button" class="icon-mini" :disabled="i === 0" :aria-label="`${n || '子社區'} 往上移`" @click="moveSub(i, -1)"><AppIcon name="chevron-down" :size="16" class="up" /></button>
+              <button type="button" class="icon-mini" :disabled="i === settings.sub_communities.length - 1" :aria-label="`${n || '子社區'} 往下移`" @click="moveSub(i, 1)"><AppIcon name="chevron-down" :size="16" /></button>
+              <button type="button" class="icon-mini del" :aria-label="`移除 ${n || '子社區'}`" @click="removeSub(i)"><AppIcon name="x" :size="16" /></button>
+            </li>
+          </ul>
+          <button type="button" class="btn soft" @click="addSub"><AppIcon name="plus" :size="18" /> 新增子社區</button>
+          <p v-if="errors.subs" class="error" role="alert">{{ errors.subs }}</p>
+          <p class="hint">
+            有設定子社區時，前台結帳會出現「社區名稱」下拉選單（只列這裡的名稱），客人必填。沒有設定就不顯示。改名不會影響已成立的訂單。
+          </p>
+        </div>
+      </template>
 
       <template v-if="settings.order_form === 'delivery'">
         <div class="field fee-field">
@@ -1149,5 +1196,55 @@ async function removeBanner(b) {
 }
 .grow {
   flex: 1;
+}
+.sub-box {
+  margin-top: 14px;
+  padding: 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+}
+.sub-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0 0 8px;
+}
+.sub-head small {
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+.subs {
+  list-style: none;
+  margin: 0 0 10px;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.subs li {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.subs .input {
+  flex: 1;
+  min-width: 0;
+}
+.icon-mini {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 40px;
+  flex: none;
+  border-radius: 10px;
+  color: var(--ink-soft);
+}
+.icon-mini:disabled {
+  opacity: 0.3;
+}
+.icon-mini.del {
+  color: var(--danger);
+}
+.icon-mini .up {
+  rotate: 180deg;
 }
 </style>

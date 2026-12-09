@@ -48,7 +48,8 @@ export async function fetchStorefront(slug) {
     const banners = d.banners
       .filter((b) => !b.community_id || b.community_id === c.id)
       .sort((a, b) => (a.community_id ? 1 : 0) - (b.community_id ? 1 : 0) || a.sort_order - b.sort_order)
-    return clone({ community: { ...c, payment_methods: normalizePayments(c.payment_methods) }, products, banners })
+    const sub_communities = c.order_form === 'unit' ? c.sub_communities || [] : []
+    return clone({ community: { ...c, sub_communities, payment_methods: normalizePayments(c.payment_methods) }, products, banners })
   }
   const { data, error } = await supabase.rpc('get_storefront', { p_slug: slug })
   if (error) throw error
@@ -436,7 +437,12 @@ export async function submitOrder(order, turnstileToken = '') {
         if (!validPhone(order.recipient_phone)) throw new Error('請填寫正確的收件人電話')
         if (!order.recipient_city || !order.recipient_district || !order.recipient_address?.trim()) throw new Error('請填寫完整的收件人地址')
       }
-    } else if (!order.unit?.trim()) throw new Error('請填寫戶別')
+    } else {
+      if (!order.unit?.trim()) throw new Error('請填寫戶別')
+      const subs = c.sub_communities || []
+      if (subs.length && !order.sub_community) throw new Error('請選擇社區名稱')
+      if (subs.length && !subs.includes(order.sub_community)) throw new Error('這個社區名稱已不在選項中，請重新選擇')
+    }
     if (c.date_mode === 'open') {
       const { min, max } = openDateRange(c)
       if (!order.delivery_date || order.delivery_date < min || order.delivery_date > max) throw new Error('這個出貨日期無法選擇')
@@ -467,6 +473,7 @@ export async function submitOrder(order, turnstileToken = '') {
       community_id: c.id,
       customer_name: isDelivery ? order.buyer_name.trim() : (order.customer_name || '').trim(),
       unit: isDelivery || isOffice ? '' : order.unit,
+      sub_community: !isDelivery && !isOffice && (c.sub_communities || []).length ? order.sub_community : '',
       deliver_by: isOffice && /^([01]\d|2[0-3]):[0-5]\d$/.test(order.deliver_by || '') ? order.deliver_by : '',
       note: (order.note || '').trim().slice(0, 300),
       subtotal,
@@ -506,6 +513,7 @@ export async function submitOrder(order, turnstileToken = '') {
     community_slug: order.community_slug,
     customer_name: order.customer_name,
     unit: order.unit,
+    sub_community: order.sub_community || '',
     deliver_by: order.deliver_by || '',
     delivery_date: order.delivery_date,
     payment_method: order.payment_method,
@@ -773,6 +781,7 @@ export async function lookupOrder(slug, orderId, identifier) {
       payment_label: o.payment_label,
       delivery_date: o.delivery_date,
       unit: o.unit,
+      sub_community: o.sub_community || '',
       customer_name: !o.unit && o.buyer_name == null ? o.customer_name : null,
       deliver_by: o.deliver_by || '',
       buyer_name: o.buyer_name ?? null,

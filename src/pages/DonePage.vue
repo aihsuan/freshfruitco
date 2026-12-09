@@ -107,7 +107,7 @@ const lead = computed(() => {
             <div v-if="order.deliver_by"><dt>送達時間</dt><dd class="num">{{ order.deliver_by }} 前</dd></div>
           </template>
           <template v-else>
-            <div><dt>社區 / 戶別</dt><dd>{{ order.community }} {{ order.unit }}</dd></div>
+            <div><dt>社區 / 戶別</dt><dd>{{ order.sub_community || order.community }} {{ order.unit }}</dd></div>
             <div v-if="order.customer_name"><dt>訂購人</dt><dd>{{ order.customer_name }}</dd></div>
           </template>
           <div><dt>出貨日期</dt><dd class="num">{{ order.date_label || order.delivery_date }}</dd></div>

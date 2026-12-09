@@ -215,6 +215,11 @@ function upgrade(d) {
       d.community_products.push({ community_id: 'c-office', product_id: p.id, is_visible: true, price: null, stock_limit: null, sold: 0 })
   }
   if (!d.monthly_customers) d.monthly_customers = seedMonthly()
+  if (!d.subs_seeded) {
+    d.subs_seeded = true
+    const lufu = d.communities.find((c) => c.id === 'c-lufu')
+    if (lufu && !lufu.sub_communities) lufu.sub_communities = ['陸府森山', '陸府原森']
+  }
   if (!d.featured_seeded) {
     d.featured_seeded = true
     const lufu = d.community_products.filter((x) => x.community_id === 'c-lufu')
