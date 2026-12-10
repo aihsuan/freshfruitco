@@ -19,16 +19,39 @@ const filter = ref('on')
 // 剛在這個篩選下切換上架狀態的商品先留在列表，避免一按就消失
 const keep = ref(new Set())
 watch(filter, () => (keep.value = new Set()))
-const shown = computed(() =>
-  store.products.filter(
-    (p) => filter.value === 'all' || keep.value.has(p.id) || (filter.value === 'on' ? p.is_active : !p.is_active),
-  ),
+// shown／hidden：上架中的商品，在目前選的社區有沒有顯示（選了單一社區才有這兩個）
+const visibleHere = (p) => !!p.communities?.[store.scope]?.is_visible
+const FILTERS = {
+  all: () => true,
+  on: (p) => p.is_active,
+  off: (p) => !p.is_active,
+  shown: (p) => p.is_active && visibleHere(p),
+  hidden: (p) => p.is_active && !visibleHere(p),
+}
+const shown = computed(() => store.products.filter((p) => keep.value.has(p.id) || FILTERS[filter.value](p)))
+const counts = computed(() => Object.fromEntries(Object.entries(FILTERS).map(([k, f]) => [k, store.products.filter(f).length])))
+const filterGroups = computed(() => [
+  [
+    { id: 'all', l: '全部' },
+    { id: 'on', l: '上架中' },
+    { id: 'off', l: '已下架' },
+  ],
+  ...(store.scope === 'all'
+    ? []
+    : [
+        [
+          { id: 'shown', l: '此社區顯示' },
+          { id: 'hidden', l: '此社區不顯示' },
+        ],
+      ]),
+])
+watch(
+  () => store.scope,
+  (v) => {
+    keep.value = new Set()
+    if (v === 'all' && ['shown', 'hidden'].includes(filter.value)) filter.value = 'on'
+  },
 )
-const counts = computed(() => ({
-  all: store.products.length,
-  on: store.products.filter((p) => p.is_active).length,
-  off: store.products.filter((p) => !p.is_active).length,
-}))
 // 毛利試算（只在後台顯示）
 const groupMargin = computed(() => margin(form.price, form.cost))
 const storeMargin = computed(() => margin(form.store_price, form.cost))
@@ -389,10 +412,12 @@ async function remove() {
       </div>
     </div>
 
-    <div class="seg" role="group" aria-label="篩選商品">
-      <button v-for="f in [{ id: 'all', l: '全部' }, { id: 'on', l: '上架中' }, { id: 'off', l: '已下架' }]" :key="f.id" type="button" :class="{ on: filter === f.id }" :aria-pressed="filter === f.id" @click="filter = f.id">
-        {{ f.l }} <span class="num">{{ counts[f.id] }}</span>
-      </button>
+    <div class="segs" role="group" aria-label="篩選商品">
+      <div v-for="(g, i) in filterGroups" :key="i" class="seg">
+        <button v-for="f in g" :key="f.id" type="button" :class="{ on: filter === f.id }" :aria-pressed="filter === f.id" @click="filter = f.id">
+          {{ f.l }} <span class="num">{{ counts[f.id] }}</span>
+        </button>
+      </div>
     </div>
 
     <div class="feat panel">
@@ -691,11 +716,16 @@ async function remove() {
   display: flex;
   gap: 8px;
 }
+.segs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
 .seg {
   display: inline-flex;
   gap: 4px;
   padding: 4px;
-  margin-bottom: 12px;
   border-radius: var(--radius-pill);
   background: var(--sand-1);
 }
