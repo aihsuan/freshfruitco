@@ -3,9 +3,22 @@
 import { reactive } from 'vue'
 import { useAdminStore, customerKey } from '../stores/admin'
 import { fullAddress } from '../data/twDistricts'
-import { pickReceipt, slipReceipt } from '../utils/receipt'
+import { deliverySignReceipt, pickReceipt, signReceipt, slipReceipt } from '../utils/receipt'
 import { getPrinter, missingChars, printReceipts } from '../lib/printer'
 import { useToast } from './useToast'
+
+const qtyOf = (orders) => orders.reduce((n, o) => n + o.items.reduce((m, i) => m + i.qty, 0), 0)
+
+// 宅配的收件人與訂購人；同一人時不另外列訂購人
+function contactOf(o) {
+  const r = o.has_recipient ? 'recipient' : 'buyer'
+  return {
+    to: o[`${r}_name`],
+    toPhone: o[`${r}_phone`],
+    address: fullAddress(o[`${r}_city`], o[`${r}_district`], o[`${r}_address`]),
+    ...(o.has_recipient ? { buyer: o.buyer_name, buyerPhone: o.buyer_phone } : {}),
+  }
+}
 
 const state = reactive({ busy: false, done: 0, total: 0, stop: false })
 
@@ -31,22 +44,42 @@ export function usePrint() {
       items: demand,
     })
 
+  const communityOf = (o) => store.communityName(o.community_id) || o.community
+
+  // 送達地點：有子社區就看子社區，沒有就是整個社區；宅配每張訂單各自一個
+  // 回傳 [{ key, place, delivery, orders, qty }]
+  function placesOf(orders) {
+    const map = new Map()
+    for (const o of orders) {
+      const delivery = !!o.buyer_name
+      const key = delivery ? `order|${o.id}` : `${o.community_id}|${o.sub_community || ''}`
+      if (!map.has(key)) map.set(key, { key, delivery, place: delivery ? `宅配 ${contactOf(o).to}` : o.sub_community || communityOf(o), orders: [] })
+      map.get(key).orders.push(o)
+    }
+    return [...map.values()].map((g) => ({ ...g, qty: qtyOf(g.orders) }))
+  }
+
+  // 一個地點的簽收單
+  function signOf(g) {
+    const [o] = g.orders
+    return g.delivery
+      ? deliverySignReceipt({ contact: contactOf(o), qty: g.qty, date: md(o.delivery_date), id: o.id })
+      : signReceipt({ place: g.place, date: mdw(o.delivery_date), orders: g.orders.length, qty: g.qty })
+  }
+
   // 一張訂單的出貨單
   function slipOf(o) {
     const specs = new Map(store.products.map((p) => [p.id, p.spec]))
     const same = store.orders.filter(
       (x) => x.status !== 'cancelled' && x.delivery_date === o.delivery_date && customerKey(x) === customerKey(o),
     )
-    const community = store.communityName(o.community_id) || o.community
-    const r = o.has_recipient ? 'recipient' : 'buyer'
     const to = o.buyer_name
-      ? { place: '宅配', to: o[`${r}_name`], lines: [o[`${r}_phone`], fullAddress(o[`${r}_city`], o[`${r}_district`], o[`${r}_address`])] }
+      ? { place: '宅配', contact: contactOf(o) }
       : o.unit
-        ? { place: o.sub_community || community, to: o.unit, lines: [o.customer_name] }
-        : { place: community, to: o.customer_name, lines: [] }
+        ? { place: o.sub_community || communityOf(o), to: o.unit, name: o.customer_name }
+        : { place: communityOf(o), to: o.customer_name }
     return slipReceipt({
       ...to,
-      lines: to.lines.filter(Boolean),
       by: o.deliver_by,
       items: o.items.map((i) => ({ name: i.name, qty: i.qty, spec: specs.get(i.product_id) || '' })),
       note: o.note,
@@ -78,5 +111,5 @@ export function usePrint() {
     toast(error || `已列印${label}${miss.length ? `，「${miss.join('')}」印不出來，請手寫補上` : ''}`)
   }
 
-  return { state, pickOf, slipOf, run, printOne }
+  return { state, pickOf, placesOf, signOf, slipOf, run, printOne }
 }

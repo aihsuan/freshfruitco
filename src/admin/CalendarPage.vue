@@ -85,12 +85,12 @@ const selLabel = computed(() => {
   return `${m}/${d}`
 })
 
-// 列印：總覽旁的按鈕印整天（抓貨清單＋出貨單）；各區塊的按鈕只印那一種
+// 列印：總覽旁的按鈕印整天（抓貨清單＋簽收單＋出貨單）；各區塊的按鈕只印那一種
 const { state: printing, pickOf, printOne } = usePrint()
 const printOpen = ref(false)
-const withPick = ref(true)
-function openPrint(pick) {
-  withPick.value = pick
+const printMode = ref('all')
+function openPrint(mode) {
+  printMode.value = mode
   printOpen.value = true
 }
 
@@ -166,7 +166,7 @@ async function copyList() {
       <h2 class="section num">{{ selLabel }} 總覽</h2>
       <div v-if="dayOrders.length" class="btns">
         <button type="button" class="btn soft" @click="copyList"><AppIcon name="copy" :size="18" /> 備貨清單</button>
-        <button type="button" class="btn primary" @click="openPrint(true)"><AppIcon name="printer" :size="18" /> 列印</button>
+        <button type="button" class="btn primary" @click="openPrint('all')"><AppIcon name="printer" :size="18" /> 列印</button>
       </div>
     </div>
 
@@ -207,7 +207,10 @@ async function copyList() {
 
       <div class="overview-head">
         <h2 class="section">對應客戶清單 <small class="progress num">已出貨 {{ shipped }} / {{ dayOrders.length }}</small></h2>
-        <button type="button" class="btn soft" aria-label="列印出貨單" @click="openPrint(false)"><AppIcon name="printer" :size="16" /> 出貨單</button>
+        <div class="btns">
+          <button type="button" class="btn soft" aria-label="列印簽收單" @click="openPrint('signs')"><AppIcon name="printer" :size="16" /> 簽收單</button>
+          <button type="button" class="btn soft" aria-label="列印出貨單" @click="openPrint('slips')"><AppIcon name="printer" :size="16" /> 出貨單</button>
+        </div>
       </div>
       <ul class="panel rows">
         <OrderRow v-for="o in dayOrders" :key="o.id" :order="o" meta="items" />
@@ -215,7 +218,7 @@ async function copyList() {
     </template>
     <p v-else class="panel empty">這天沒有出貨訂單</p>
 
-    <PrintSheet :open="printOpen" :date="selected" :label="selLabel" :orders="dayOrders" :demand="demand" :with-pick="withPick" @close="printOpen = false" />
+    <PrintSheet :open="printOpen" :date="selected" :label="selLabel" :orders="dayOrders" :demand="demand" :mode="printMode" @close="printOpen = false" />
   </section>
 </template>
 

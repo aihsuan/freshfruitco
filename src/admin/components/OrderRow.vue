@@ -18,7 +18,7 @@ const props = defineProps({
 })
 const store = useAdminStore()
 const { toast } = useToast()
-const { state: printing, slipOf, printOne } = usePrint()
+const { state: printing, placesOf, signOf, slipOf, printOne } = usePrint()
 const open = ref(false)
 const busy = ref(false)
 
@@ -280,6 +280,10 @@ async function advance() {
         </button>
         <button type="button" class="btn soft print" :disabled="printing.busy" @click="printOne(slipOf(order), '出貨單')">
           <AppIcon name="printer" :size="16" /> {{ printing.busy ? '列印中…' : '列印出貨單' }}
+        </button>
+        <!-- 宅配的簽收單是一張訂單一張，可以在這裡補印；社區與辦公室的在出貨日曆印 -->
+        <button v-if="order.buyer_name" type="button" class="btn soft print" :disabled="printing.busy" @click="printOne(signOf(placesOf([order])[0]), '宅配簽收單')">
+          <AppIcon name="printer" :size="16" /> 列印簽收單
         </button>
         <div class="sub-actions">
           <button type="button" class="btn ghost" :disabled="busy" @click="openEdit">

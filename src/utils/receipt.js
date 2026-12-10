@@ -55,12 +55,55 @@ export function pickReceipt({ date, scope, orders, items }) {
   ]
 }
 
-// 出貨單：{ place, to, lines, by, items, note, seq, date, id }；不印價格與收款方式
-export function slipReceipt({ place, to, lines = [], by, items, note, seq, date, id }) {
+const normal = (text) => wrap(text, LINE_W).map((t) => ({ text: t }))
+const strong = (text) => wrap(text, LINE_W).map((t) => ({ text: t, bold: true }))
+const large = (text) => wrap(text, LINE_W / 2).map((t) => ({ text: t, bold: true, w: 2, h: 2 }))
+
+// 宅配的聯絡資料：{ to, toPhone, address, buyer, buyerPhone }；沒有 buyer＝訂購人就是收件人，只印一次
+const contactLines = ({ to, toPhone, address, buyer, buyerPhone }) => [
+  ...strong(buyer ? '收件人' : '訂購人／收件人'),
+  ...large(to),
+  ...normal(toPhone),
+  ...normal(address),
+  ...(buyer ? [{ text: DASH }, ...strong('訂購人'), ...normal(`${buyer} ${buyerPhone}`)] : []),
+]
+
+// 蓋章處：留空白行（一行約 4mm）
+const stampLines = (blank) => [
+  rule,
+  ...strong('簽收蓋章'),
+  ...Array.from({ length: blank }, () => ({ text: '' })),
+  rule,
+  { text: '簽收時間：   月   日   ：' },
+]
+
+// 簽收單：一個地點一張，給櫃檯或管理室蓋章。{ place, date, orders, qty }
+export const signReceipt = ({ place, date, orders, qty }) => [
+  ...strong('簽收單'),
+  ...large(place),
+  ...normal(`${date}出貨`),
+  rule,
+  { text: pad('訂單', `${orders} 筆`) },
+  { text: pad('共', `${qty} 件`, LINE_W / 2), bold: true, w: 2, h: 2 },
+  ...stampLines(5),
+]
+
+// 宅配簽收單：一張訂單一張。{ contact, qty, date, id }
+export const deliverySignReceipt = ({ contact, qty, date, id }) => [
+  ...strong('宅配簽收單'),
+  ...contactLines(contact),
+  rule,
+  { text: pad('共', `${qty} 件`, LINE_W / 2), bold: true, w: 2, h: 2 },
+  { text: `${date} 出貨 ${id}` },
+  ...stampLines(4),
+]
+
+// 出貨單：{ place, to, name, contact, by, items, note, seq, date, id }；不印價格與收款方式
+// 宅配給 contact（收件人、訂購人、電話、地址），其他給 to（戶別或訂購人）與選填的 name
+export function slipReceipt({ place, to, name, contact, by, items, note, seq, date, id }) {
   return [
-    ...wrap(place, LINE_W).map((text) => ({ text, bold: true })),
-    ...wrap(to, LINE_W / 2).map((text) => ({ text, bold: true, w: 2, h: 2 })),
-    ...lines.flatMap((l) => wrap(l, LINE_W)).map((text) => ({ text })),
+    ...strong(place),
+    ...(contact ? contactLines(contact) : [...large(to), ...normal(name)]),
     ...(by ? [{ text: `${by} 前送達`, bold: true, h: 2 }] : []),
     rule,
     ...itemLines(items),
