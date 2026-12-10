@@ -1,10 +1,23 @@
 <script setup>
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAdminStore, productTotals, sumQty, sumTotal, customerKey } from '../stores/admin'
 import AppIcon from '../components/AppIcon.vue'
 import BarList from './components/BarList.vue'
 import OrderRow from './components/OrderRow.vue'
+import ReportPanel from './components/ReportPanel.vue'
+
+// 分頁：今日｜營運報表
+const TABS = [
+  { id: 'today', label: '今日' },
+  { id: 'report', label: '營運報表' },
+]
+const TAB_KEY = 'ffc-admin-today-tab'
+const tab = ref(sessionStorage.getItem(TAB_KEY) === 'report' ? 'report' : 'today')
+function setTab(id) {
+  tab.value = id
+  sessionStorage.setItem(TAB_KEY, id)
+}
 
 const store = useAdminStore()
 
@@ -34,10 +47,17 @@ const dateLabel = new Date().toLocaleDateString('zh-TW', { year: 'numeric', mont
 <template>
   <section>
     <div class="title-row">
-      <h2 class="page-title serif">今日概況</h2>
+      <h2 class="page-title serif">{{ tab === 'report' ? '營運報表' : '今日概況' }}</h2>
       <p class="date num">{{ dateLabel }}</p>
     </div>
 
+    <div class="tabs" role="tablist" aria-label="今日與報表分頁">
+      <button v-for="t in TABS" :key="t.id" type="button" role="tab" class="tab" :class="{ on: tab === t.id }" :aria-selected="tab === t.id" @click="setTab(t.id)">{{ t.label }}</button>
+    </div>
+
+    <ReportPanel v-if="tab === 'report'" />
+
+    <template v-else>
     <button v-if="overdue.customers" type="button" class="overdue" @click="goMonthly">
       <AppIcon name="clock" :size="18" />
       <span>
@@ -77,6 +97,7 @@ const dateLabel = new Date().toLocaleDateString('zh-TW', { year: 'numeric', mont
       <OrderRow v-for="o in todays" :key="o.id" :order="o" />
     </ul>
     <p v-else-if="!store.loading" class="panel empty">今天還沒有訂單</p>
+    </template>
   </section>
 </template>
 
@@ -86,6 +107,27 @@ const dateLabel = new Date().toLocaleDateString('zh-TW', { year: 'numeric', mont
   align-items: baseline;
   justify-content: space-between;
   margin: 12px 0 14px;
+}
+.tabs {
+  display: inline-flex;
+  gap: 4px;
+  padding: 4px;
+  margin-bottom: 14px;
+  border-radius: var(--radius-pill);
+  background: var(--sand-1);
+}
+.tab {
+  min-height: 38px;
+  padding: 0 18px;
+  border-radius: var(--radius-pill);
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: var(--ink-soft);
+}
+.tab.on {
+  background: var(--surface);
+  color: var(--primary-ink);
+  box-shadow: 0 1px 3px rgba(90, 60, 35, 0.14);
 }
 .overdue {
   display: flex;

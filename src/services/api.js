@@ -343,6 +343,121 @@ export async function deleteCategory(id) {
 }
 
 /* =====================================================================
+   商品種類（蘋果、芭樂…；只在後台用於喜好與報表統計）
+   ===================================================================== */
+export async function fetchKinds() {
+  if (!supabase) return clone(db().product_kinds.sort((a, b) => a.sort_order - b.sort_order))
+  const { data, error } = await supabase.from('product_kinds').select('id, name, keywords, sort_order').order('sort_order')
+  if (error) throw error
+  return data
+}
+
+// kind: { id?, name, keywords, sort_order? }
+export async function saveKind(kind) {
+  const { id, ...fields } = kind
+  if (!supabase) {
+    const list = db().product_kinds
+    if (list.some((k) => k.name === fields.name && k.id !== id)) throw new Error('已經有這個種類')
+    let row = id && list.find((k) => k.id === id)
+    if (row) Object.assign(row, fields)
+    else list.push((row = { keywords: '', ...fields, id: newId('k'), sort_order: fields.sort_order ?? list.length }))
+    save()
+    return clone(row)
+  }
+  const q = id ? supabase.from('product_kinds').update(fields).eq('id', id) : supabase.from('product_kinds').insert(fields)
+  const { data, error } = await q.select('id, name, keywords, sort_order').single()
+  if (error) throw new Error(error.code === '23505' ? '已經有這個種類' : error.message)
+  return data
+}
+
+// 刪除種類：該種類的商品會變成「未分類」
+export async function deleteKind(id) {
+  if (!supabase) {
+    const d = db()
+    d.product_kinds = d.product_kinds.filter((k) => k.id !== id)
+    d.products.forEach((p) => p.kind === id && (p.kind = null))
+    save()
+    return
+  }
+  const { error } = await supabase.from('product_kinds').delete().eq('id', id)
+  if (error) throw error
+}
+
+/* =====================================================================
+   營運報表
+   ===================================================================== */
+
+// 已出貨的訂單，依「標記已出貨」的時間篩選：since ≤ shipped_at < before
+export async function fetchShippedOrders(since, before) {
+  if (!supabase)
+    return clone(db().orders.filter((o) => o.status === 'shipped' && o.shipped_at >= since && o.shipped_at < before))
+  const out = []
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await supabase
+      .from('orders')
+      .select('id, community, community_id, items, item_costs, shipping_fee, total, payment_method, payment_status, shipped_at')
+      .eq('status', 'shipped')
+      .gte('shipped_at', since)
+      .lt('shipped_at', before)
+      .order('shipped_at')
+      .order('id')
+      .range(from, from + 999)
+    if (error) throw error
+    out.push(...data)
+    if (data.length < 1000) return out
+  }
+}
+
+// 把某段期間已出貨訂單的成本改用目前的成本重算；communityId 為 null＝全部社區
+export async function refreshCosts(since, before, communityId = null) {
+  if (!supabase) {
+    const d = db()
+    for (const o of d.orders)
+      if (o.status === 'shipped' && o.shipped_at >= since && o.shipped_at < before && (!communityId || o.community_id === communityId))
+        o.item_costs = { ...o.item_costs, ...demoCosts(d, o) }
+    save()
+    return
+  }
+  const { error } = await supabase.rpc('admin_refresh_costs', { p_from: since, p_to: before, p_community: communityId })
+  if (error) throw error
+}
+
+// 其他開支：month 為 'YYYY-MM'；community_id 為 null＝所有社區共用
+export async function fetchExpenses(month) {
+  if (!supabase) return clone((db().expenses || []).filter((e) => e.month === month))
+  const { data, error } = await supabase.from('expenses').select('*').eq('month', month).order('created_at')
+  if (error) throw error
+  return data
+}
+
+export async function saveExpense({ id, month, community_id, name, amount }) {
+  const row = { month, community_id, name, amount }
+  if (!supabase) {
+    const d = db()
+    const cur = id && d.expenses.find((e) => e.id === id)
+    if (cur) Object.assign(cur, row)
+    else d.expenses.push({ ...row, id: newId('e'), created_at: new Date().toISOString() })
+    save()
+    return
+  }
+  const { error } = id
+    ? await supabase.from('expenses').update(row).eq('id', id)
+    : await supabase.from('expenses').insert(row)
+  if (error) throw error
+}
+
+export async function deleteExpense(id) {
+  if (!supabase) {
+    const d = db()
+    d.expenses = d.expenses.filter((e) => e.id !== id)
+    save()
+    return
+  }
+  const { error } = await supabase.from('expenses').delete().eq('id', id)
+  if (error) throw error
+}
+
+/* =====================================================================
    Banner：community_id 為 null＝所有社區共用
    ===================================================================== */
 
@@ -585,11 +700,23 @@ export async function fetchOrders({ since = null, before = null, unpaidMonthly =
   }
 }
 
+// 示範模式：訂單商品目前的成本 { 商品 id: 成本 }
+const demoCosts = (d, o) =>
+  Object.fromEntries(
+    o.items.map((i) => [i.product_id, d.products.find((p) => p.id === i.product_id)?.cost]).filter(([, c]) => c !== null && c !== undefined),
+  )
+
 // status: pending 待確認 → confirmed 已確認 → shipped 已出貨
+// 標記已出貨時，資料庫會自動記下出貨時間與當時的商品成本（營運報表用）；改回未出貨就清掉
 export async function updateOrderStatus(id, status) {
   if (!supabase) {
-    const o = db().orders.find((x) => x.id === id)
-    if (o) o.status = status
+    const d = db()
+    const o = d.orders.find((x) => x.id === id)
+    if (o && o.status !== status) {
+      o.status = status
+      const shipped = status === 'shipped'
+      Object.assign(o, { shipped_at: shipped ? new Date().toISOString() : null, item_costs: shipped ? demoCosts(d, o) : {} })
+    }
     save()
     return
   }

@@ -3,6 +3,7 @@
 import { demoProducts, defaultCategories } from './products'
 import { demoBanners } from './banners'
 import { normalizePayments } from '../utils/payments'
+import { guessKind } from '../utils/kinds'
 
 const KEY = 'ffc-demo-db-v3' // v3：多社區＋宅配格式（之後新增的欄位在 db() 補上）
 
@@ -215,6 +216,19 @@ function upgrade(d) {
       d.community_products.push({ community_id: 'c-office', product_id: p.id, is_visible: true, price: null, stock_limit: null, sold: 0 })
   }
   if (!d.monthly_customers) d.monthly_customers = seedMonthly()
+  // 商品種類、成本（季節綜合禮盒故意不填，示範「未填成本」的提醒）、其他開支
+  if (!d.product_kinds) {
+    const kinds = [['蘋果'], ['葡萄'], ['芭樂'], ['柑橘', '蜜柑、椪柑、柑、橘'], ['番茄', '蕃茄'], ['草莓'], ['芒果']]
+    d.product_kinds = kinds.map(([name, keywords = ''], i) => ({ id: 'k' + i, name, keywords, sort_order: i }))
+    for (const p of d.products) {
+      p.kind = guessKind(p.name, d.product_kinds)
+      p.cost ??= p.id === 'p8' ? null : Math.round(p.price * 0.7)
+    }
+    const n = new Date()
+    d.expenses = [
+      { id: 'e1', month: `${n.getFullYear()}-${pad(n.getMonth() + 1)}`, community_id: null, name: '包材', amount: 600, created_at: n.toISOString() },
+    ]
+  }
   if (!d.subs_seeded) {
     d.subs_seeded = true
     const lufu = d.communities.find((c) => c.id === 'c-lufu')
@@ -262,6 +276,15 @@ function upgrade(d) {
       mk(4, '陳經理', '14:00', [it(4, 2)], 0, false),
     )
   }
+  // 已出貨但沒有出貨時間的示範訂單：用出貨日期代替（不晚於現在）
+  for (const o of d.orders)
+    if (o.status === 'shipped' && !o.shipped_at) {
+      const t = new Date(`${o.delivery_date}T12:00`)
+      o.shipped_at = new Date(Math.min(t, Date.now())).toISOString()
+      o.item_costs = Object.fromEntries(
+        o.items.map((i) => [i.product_id, d.products.find((p) => p.id === i.product_id)?.cost]).filter(([, c]) => c != null),
+      )
+    }
   return d
 }
 

@@ -1,5 +1,6 @@
 // 毛利試算設定（只用在後台）
 export const SHOPEE_FEE_RATE = 0.18 // 蝦皮手續費 18%
+export const LINEPAY_FEE_RATE = 0.022 // LINE Pay 手續費 2.2%（營運報表用，以訂單實付金額計算）
 
 // 回傳 { profit, rate }；資料不齊時回傳 null
 // 毛利率 = 毛利 ÷ 售價；蝦皮先扣手續費再減成本

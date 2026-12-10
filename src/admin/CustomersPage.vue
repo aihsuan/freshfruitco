@@ -4,6 +4,8 @@ import { useAdminStore, customerKey, productTotals, sumQty, sumTotal } from '../
 import { pad } from '../data/demoDb'
 import AppIcon from '../components/AppIcon.vue'
 import MonthBars from './components/MonthBars.vue'
+import DonutChart from './components/DonutChart.vue'
+import { kindNamer } from '../utils/kinds'
 import MonthlyCustomers from './components/MonthlyCustomers.vue'
 
 // 分頁：消費紀錄｜月結客戶（之後可再加其他分析）
@@ -95,6 +97,17 @@ const list = computed(() => {
     .sort((a, b) => b.amount - a.amount)
 })
 
+// 喜好：依件數，分商品或種類（全部歷史訂單，不含已取消）
+const favBy = ref('product')
+function favoritesOf(live) {
+  const products = productTotals(live)
+  if (favBy.value === 'product') return products.map((r) => ({ key: r.product_id, label: r.name, value: r.qty }))
+  const kindOf = kindNamer(store.products, store.kinds)
+  const map = new Map()
+  for (const r of products) map.set(kindOf(r), (map.get(kindOf(r)) || 0) + r.qty)
+  return [...map].map(([label, value]) => ({ key: label, label, value })).sort((a, b) => b.value - a.value)
+}
+
 const selected = computed(() => {
   const c = list.value.find((x) => x.key === selectedKey.value)
   if (!c) return null
@@ -114,7 +127,7 @@ const selected = computed(() => {
   return {
     ...c,
     trend,
-    favorites: productTotals(live).slice(0, 3),
+    favorites: favoritesOf(live),
     badge: recent >= 6 ? '高回購客戶' : recent >= 2 ? '回購客戶' : '新客戶',
     last: last ? new Date(last).toLocaleDateString('zh-TW', { month: '2-digit', day: '2-digit' }) : '—',
     total: sumTotal(live),
@@ -211,12 +224,15 @@ async function pick(c) {
         <h4 class="sub-title">近半年消費趨勢</h4>
         <MonthBars :rows="selected.trend" />
 
-        <h4 class="sub-title">喜好商品</h4>
-        <ul class="fav">
-          <li v-for="(f, i) in selected.favorites" :key="f.product_id" class="chip" :class="i === 0 ? 'ok' : 'muted'">
-            {{ f.name }} · {{ f.qty }} 件
-          </li>
-        </ul>
+        <div class="fav-head">
+          <h4 class="sub-title">喜好{{ favBy === 'product' ? '商品' : '種類' }}</h4>
+          <div class="tabs small" role="group" aria-label="喜好分類方式">
+            <button type="button" class="tab" :class="{ on: favBy === 'product' }" :aria-pressed="favBy === 'product'" @click="favBy = 'product'">商品</button>
+            <button type="button" class="tab" :class="{ on: favBy === 'kind' }" :aria-pressed="favBy === 'kind'" @click="favBy = 'kind'">種類</button>
+          </div>
+        </div>
+        <DonutChart v-if="selected.favorites.length" :rows="selected.favorites" :label="favBy === 'product' ? '喜好商品' : '喜好種類'" />
+        <p v-else class="hint">還沒有有效訂單</p>
         <h4 class="sub-title">本月訂購紀錄</h4>
         <ul class="hist">
           <li v-for="o in selected.monthAll" :key="o.id" :class="{ cancelled: o.status === 'cancelled' }">
@@ -392,13 +408,20 @@ async function pick(c) {
   margin: 22px 0 10px;
   font-size: 1rem;
 }
-.fav {
-  list-style: none;
+.fav-head {
   display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  margin: 18px 0 10px;
+}
+.fav-head .sub-title,
+.fav-head .tabs {
   margin: 0;
-  padding: 0;
+}
+.tabs.small .tab {
+  min-height: 34px;
+  padding: 0 14px;
+  font-size: 0.88rem;
 }
 .cx {
   display: block;

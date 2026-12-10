@@ -5,6 +5,7 @@ import { money } from '../../utils/format'
 
 const props = defineProps({
   rows: { type: Array, required: true }, // [{ label, value, current }]
+  caption: { type: String, default: '每月消費金額' },
 })
 const max = computed(() => Math.max(1, ...props.rows.map((r) => r.value)))
 const active = ref(-1)
@@ -33,7 +34,7 @@ const active = ref(-1)
     </div>
     <!-- 給螢幕閱讀器的表格版本 -->
     <table class="sr-only">
-      <caption>每月消費金額</caption>
+      <caption>{{ caption }}</caption>
       <tr v-for="r in rows" :key="r.label"><th scope="row">{{ r.label }}</th><td>{{ money(r.value) }}</td></tr>
     </table>
   </figure>

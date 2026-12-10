@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
-import { fetchAllProducts, fetchCommunities, fetchOrders, updateOrderStatus, saveMonthlyCustomer } from '../services/api'
+import { fetchAllProducts, fetchCommunities, fetchOrders, fetchKinds, updateOrderStatus, saveMonthlyCustomer } from '../services/api'
 import { isoDate } from '../data/demoDb'
 
 const SCOPE_KEY = 'ffc-admin-community'
@@ -9,6 +9,7 @@ export const useAdminStore = defineStore('admin', () => {
   const orders = ref([])
   const products = ref([])
   const communities = ref([])
+  const kinds = ref([]) // 商品種類
   // 目前檢視的社區：'all' 或社區 id
   const scope = ref(localStorage.getItem(SCOPE_KEY) || 'all')
   function setScope(v) {
@@ -48,15 +49,17 @@ export const useAdminStore = defineStore('admin', () => {
       // 重新載入時保留已經補載的範圍
       const from = loaded ? loadedFrom.value : defaultSince()
       const since = from ? from.toISOString() : null
-      const [recent, oldUnpaid, p, c] = await Promise.all([
+      const [recent, oldUnpaid, p, c, k] = await Promise.all([
         fetchOrders({ since }),
         since ? fetchOrders({ before: since, unpaidMonthly: true }) : Promise.resolve([]),
         fetchAllProducts(),
         fetchCommunities(),
+        fetchKinds().catch(() => []), // 種類只影響統計，讀不到時不擋住整個後台
       ])
       orders.value = mergeOrders(oldUnpaid, recent)
       products.value = p
       communities.value = c
+      kinds.value = k
       loadedFrom.value = from
       // 記住的社區已不存在時回到全部
       if (scope.value !== 'all' && !communities.value.some((c) => c.id === scope.value)) setScope('all')
@@ -126,6 +129,7 @@ export const useAdminStore = defineStore('admin', () => {
     orders,
     products,
     communities,
+    kinds,
     scope,
     setScope,
     current,

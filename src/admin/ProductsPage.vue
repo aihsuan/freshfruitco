@@ -1,13 +1,15 @@
 <script setup>
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useAdminStore, stockOf } from '../stores/admin'
-import { saveProduct, deleteProduct, fetchCategories, saveCategory, deleteCategory, saveFeatured } from '../services/api'
+import { saveProduct, deleteProduct, fetchCategories, saveCategory, deleteCategory, saveFeatured, saveKind } from '../services/api'
 import { MEDIA } from '../config/media'
 import { SHOPEE_FEE_RATE, margin, marginText } from '../config/pricing'
 import { useToast } from './useToast'
 import AppIcon from '../components/AppIcon.vue'
 import BottomSheet from './components/BottomSheet.vue'
 import ImageUpload from './components/ImageUpload.vue'
+import KindManager from './components/KindManager.vue'
+import { guessKind } from '../utils/kinds'
 
 const store = useAdminStore()
 const { toast } = useToast()
@@ -64,6 +66,36 @@ const usage = computed(() => {
   for (const p of store.products) if (p.category) m[p.category] = (m[p.category] || 0) + 1
   return m
 })
+
+/* 種類：依商品名稱自動帶入；手動選過就不再自動改 */
+const kindOpen = ref(false)
+const kindLabel = computed(() => Object.fromEntries(store.kinds.map((k) => [k.id, k.name])))
+const kindTouched = ref(false)
+const addingKind = ref(false)
+const newKind = ref('')
+const kindBusy = ref(false)
+function onNameInput() {
+  if (!kindTouched.value) form.kind = guessKind(form.name, store.kinds)
+}
+async function createKind() {
+  const name = newKind.value.trim()
+  if (!name) return
+  const same = store.kinds.find((k) => k.name === name)
+  kindBusy.value = true
+  try {
+    const k = same || (await saveKind({ name, sort_order: store.kinds.length }))
+    if (!same) store.kinds.push(k)
+    form.kind = k.id
+    kindTouched.value = true
+    addingKind.value = false
+    newKind.value = ''
+    if (!same) toast(`已新增種類「${name}」`)
+  } catch (e) {
+    toast(e.message || '新增失敗')
+  } finally {
+    kindBusy.value = false
+  }
+}
 
 const catOpen = ref(false)
 const newCat = ref('')
@@ -149,8 +181,12 @@ function openForm(p) {
     store_price: p?.store_price ?? '',
     shopee_price: p?.shopee_price ?? '',
     category: p?.category ?? categories.value[0]?.id ?? null,
+    kind: p?.kind ?? null,
     is_active: p?.is_active ?? true,
   })
+  kindTouched.value = !!p?.kind
+  addingKind.value = false
+  newKind.value = ''
   // 各社區：新增商品時預設全部勾選顯示；價格、數量留空＝沿用預設
   commRows.value = store.communities.map((c) => {
     const cp = p?.communities?.[c.id]
@@ -328,7 +364,8 @@ async function remove() {
     <div class="title-row">
       <h2 class="page-title serif">商品管理</h2>
       <div class="head-actions">
-        <button type="button" class="btn ghost" @click="catOpen = true">分類管理</button>
+        <button type="button" class="btn ghost" @click="catOpen = true">分類</button>
+        <button type="button" class="btn ghost" @click="kindOpen = true">種類</button>
         <button type="button" class="btn primary" @click="openForm()">
           <AppIcon name="plus" :size="18" /> 新增商品
         </button>
@@ -362,7 +399,7 @@ async function remove() {
           <img :src="p.image_url" :alt="''" width="64" height="64" loading="lazy" />
           <span class="info">
             <strong>{{ p.name }}</strong>
-            <small>{{ catLabel[p.category] || '未分類' }} · {{ p.spec || '未填規格' }}</small>
+            <small>{{ catLabel[p.category] || '未分類' }} · {{ kindLabel[p.kind] || '未設種類' }} · {{ p.spec || '未填規格' }}</small>
             <span class="price-row">
               <span class="price serif num">${{ priceIn(p).toLocaleString('zh-TW') }}</span>
               <span v-if="margin(priceIn(p), p.cost)" class="m-badge num" :class="tone(margin(priceIn(p), p.cost))">
@@ -406,7 +443,7 @@ async function remove() {
         </div>
         <div class="field">
           <label for="p-name">商品名稱</label>
-          <input id="p-name" v-model="form.name" class="input" :class="{ invalid: errors.name }" placeholder="例：青森蜜蘋果" />
+          <input id="p-name" v-model="form.name" class="input" :class="{ invalid: errors.name }" placeholder="例：青森蜜蘋果" @input="onNameInput" />
           <p v-if="errors.name" class="error" role="alert">{{ errors.name }}</p>
         </div>
         <div class="field">
@@ -419,6 +456,23 @@ async function remove() {
             <option :value="null">未分類</option>
             <option v-for="c in categories" :key="c.id" :value="c.id">{{ c.name }}</option>
           </select>
+        </div>
+
+        <div class="field">
+          <label for="p-kind">商品種類 <small>（後台統計用，前台不顯示）</small></label>
+          <div class="kind-row">
+            <select id="p-kind" v-model="form.kind" class="input" @change="kindTouched = true">
+              <option :value="null">未設定</option>
+              <option v-for="k in store.kinds" :key="k.id" :value="k.id">{{ k.name }}</option>
+            </select>
+            <button type="button" class="btn soft" :aria-expanded="addingKind" @click="addingKind = !addingKind"><AppIcon name="plus" :size="16" /> 新增種類</button>
+          </div>
+          <div v-if="addingKind" class="kind-row">
+            <label for="p-kind-new" class="sr-only">新種類名稱</label>
+            <input id="p-kind-new" v-model="newKind" class="input" maxlength="12" placeholder="例：水蜜桃" @keydown.enter.prevent="createKind" />
+            <button type="button" class="btn primary" :disabled="!newKind.trim() || kindBusy" @click="createKind">加入</button>
+          </div>
+          <p class="hint">會依商品名稱自動帶入，也可以自己改。</p>
         </div>
 
         <div class="field">
@@ -497,6 +551,10 @@ async function remove() {
       </template>
     </BottomSheet>
 
+    <BottomSheet :open="kindOpen" title="商品種類" @close="kindOpen = false">
+      <KindManager />
+    </BottomSheet>
+
     <BottomSheet :open="catOpen" title="分類管理" @close="catOpen = false">
       <p class="hint cat-hint">點名稱直接修改；前台只會顯示有上架商品的分類。</p>
       <ul class="cat-list">
@@ -525,16 +583,33 @@ async function remove() {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
   margin: 12px 0 14px;
 }
 .page-title {
   margin: 0;
+  white-space: nowrap;
   font-size: 1.7rem;
   letter-spacing: 0.04em;
 }
 .head-actions {
   display: flex;
   gap: 8px;
+}
+.kind-row {
+  display: flex;
+  gap: 8px;
+}
+.kind-row + .kind-row {
+  margin-top: 8px;
+}
+.kind-row .input {
+  flex: 1;
+  min-width: 0;
+}
+.kind-row .btn {
+  flex: none;
 }
 .cat-hint {
   margin-bottom: 12px;
