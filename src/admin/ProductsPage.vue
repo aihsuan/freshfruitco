@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { useAdminStore, stockOf } from '../stores/admin'
 import { saveProduct, deleteProduct, fetchCategories, saveCategory, deleteCategory, saveFeatured, saveKind } from '../services/api'
 import { MEDIA } from '../config/media'
@@ -184,6 +184,7 @@ function openForm(p) {
     kind: p?.kind ?? null,
     is_active: p?.is_active ?? true,
   })
+  copying.value = false
   kindTouched.value = !!p?.kind
   addingKind.value = false
   newKind.value = ''
@@ -200,6 +201,20 @@ function openForm(p) {
     }
   })
   sheetOpen.value = true
+}
+
+// 複製商品：留在同一張表單，改成新增一個商品；按儲存才會建立，編號由系統另外產生（名稱可以相同）
+// 先設為下架，改好再打開；已售數量從 0 開始，人氣星號不帶過去
+const copying = ref(false)
+async function copyProduct() {
+  copying.value = true
+  form.id = ''
+  form.is_active = false
+  kindTouched.value = true
+  for (const row of commRows.value) row.sold = 0
+  Object.keys(errors).forEach((k) => delete errors[k])
+  await nextTick()
+  document.getElementById('p-name')?.focus()
 }
 
 /* 各社區設定 */
@@ -263,7 +278,9 @@ async function submit() {
     if (i >= 0) store.products[i] = saved
     else store.products.push(saved)
     sheetOpen.value = false
-    toast(form.id ? '商品已更新' : '商品已上架')
+    // 新增的商品如果是下架狀態，也先留在目前的列表上，才找得到
+    if (!form.id) keep.value = new Set(keep.value).add(saved.id)
+    toast(form.id ? '商品已更新' : saved.is_active ? '商品已上架' : '商品已新增，目前是下架狀態')
   } catch (e) {
     toast(e.message || '儲存失敗，請再試一次')
   } finally {
@@ -434,8 +451,9 @@ async function remove() {
     </ul>
     <p v-else class="panel empty">沒有符合的商品</p>
 
-    <BottomSheet :open="sheetOpen" :title="form.id ? '編輯商品' : '新增商品'" @close="sheetOpen = false">
+    <BottomSheet :open="sheetOpen" :title="form.id ? '編輯商品' : copying ? '複製商品' : '新增商品'" @close="sheetOpen = false">
       <form id="product-form" novalidate @submit.prevent="submit">
+        <p v-if="copying" class="copy-note">這是複製出來的新商品，儲存後才會建立，原本的商品不會改變。已先設為下架，準備好再打開最下面的「上架販售」。</p>
         <div class="field">
           <span class="label">商品圖片</span>
           <ImageUpload id="p-img" v-model="form.image_url" :spec="MEDIA.product" folder="products" label="上傳商品圖片" />
@@ -544,9 +562,10 @@ async function remove() {
         </div>
       </form>
       <template #footer>
-        <button v-if="form.id" type="button" class="btn danger" @click="remove"><AppIcon name="trash" :size="18" /></button>
+        <button v-if="form.id" type="button" class="btn danger" aria-label="刪除商品" @click="remove"><AppIcon name="trash" :size="18" /></button>
+        <button v-if="form.id" type="button" class="btn ghost" :disabled="saving" @click="copyProduct"><AppIcon name="copy" :size="18" /> 複製</button>
         <button type="submit" form="product-form" class="btn primary grow" :disabled="saving">
-          <AppIcon name="upload" :size="18" /> {{ saving ? '儲存中…' : form.id ? '儲存變更' : '上傳商品' }}
+          <AppIcon name="upload" :size="18" /> {{ saving ? '儲存中…' : form.id ? '儲存變更' : copying ? '建立商品' : '上傳商品' }}
         </button>
       </template>
     </BottomSheet>
@@ -596,6 +615,14 @@ async function remove() {
 .head-actions {
   display: flex;
   gap: 8px;
+}
+.copy-note {
+  margin: 0 0 14px;
+  padding: 10px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--sand-1);
+  font-size: 0.88rem;
+  line-height: 1.6;
 }
 .kind-row {
   display: flex;
