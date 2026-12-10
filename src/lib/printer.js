@@ -62,10 +62,12 @@ export function toRequest(lines) {
   return req + b.createCutPaperElement({ feed: true })
 }
 
-// 依序列印多張；onDone(第幾張) 每印完一張呼叫一次。中途失敗會丟出錯誤，已印的張數在 error.printed
-export async function printReceipts(receipts, printer = getPrinter(), onDone = () => {}) {
+// 依序列印多張；onDone(第幾張) 每印完一張呼叫一次；stopped() 為 true 時不再印下一張
+// 中途失敗會丟出錯誤，已印的張數在 error.printed
+export async function printReceipts(receipts, { printer = getPrinter(), onDone = () => {}, stopped = () => false } = {}) {
   for (const [i, lines] of receipts.entries()) {
     if (i) await new Promise((r) => setTimeout(r, GAP))
+    if (stopped()) return
     try {
       await send(toRequest(lines), printer, 10000)
     } catch (e) {

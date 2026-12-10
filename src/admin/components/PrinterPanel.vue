@@ -74,7 +74,7 @@ async function printTest() {
   busy.value = 'print'
   result.value = null
   try {
-    await printReceipts(samples(), { ...form })
+    await printReceipts(samples(), { printer: { ...form } })
     savePrinter(form)
     result.value = { ok: true, text: '已送出 3 張測試單，請確認內容完整、每張有分開裁切。' }
     toast('測試單已送出')

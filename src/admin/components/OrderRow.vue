@@ -8,6 +8,7 @@ import { updateOrderPayment, updateOrderMethod, adminCancelOrder, adminUpdateOrd
 import BottomSheet from './BottomSheet.vue'
 import QtyStepper from '../../components/QtyStepper.vue'
 import { useToast } from '../useToast'
+import { usePrint } from '../usePrint'
 import { money } from '../../utils/format'
 import AppIcon from '../../components/AppIcon.vue'
 
@@ -17,6 +18,7 @@ const props = defineProps({
 })
 const store = useAdminStore()
 const { toast } = useToast()
+const { state: printing, slipOf, printOne } = usePrint()
 const open = ref(false)
 const busy = ref(false)
 
@@ -276,6 +278,9 @@ async function advance() {
         <button type="button" class="btn" :class="order.status === 'shipped' ? 'ghost' : 'primary'" :disabled="busy" @click="advance">
           {{ next[order.status].label }}
         </button>
+        <button type="button" class="btn soft print" :disabled="printing.busy" @click="printOne(slipOf(order), '出貨單')">
+          <AppIcon name="printer" :size="16" /> {{ printing.busy ? '列印中…' : '列印出貨單' }}
+        </button>
         <div class="sub-actions">
           <button type="button" class="btn ghost" :disabled="busy" @click="openEdit">
             <AppIcon name="box" :size="16" /> 修改商品
@@ -343,6 +348,9 @@ async function advance() {
 </template>
 
 <style scoped>
+.print {
+  margin-top: 8px;
+}
 .sub-actions {
   display: grid;
   grid-template-columns: 1fr 1fr;

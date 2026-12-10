@@ -6,6 +6,8 @@ import { fullAddress } from '../data/twDistricts'
 import { useToast } from './useToast'
 import AppIcon from '../components/AppIcon.vue'
 import OrderRow from './components/OrderRow.vue'
+import PrintSheet from './components/PrintSheet.vue'
+import { usePrint } from './usePrint'
 
 const store = useAdminStore()
 const { toast } = useToast()
@@ -83,6 +85,15 @@ const selLabel = computed(() => {
   return `${m}/${d}`
 })
 
+// 列印：總覽旁的按鈕印整天（抓貨清單＋出貨單）；各區塊的按鈕只印那一種
+const { state: printing, pickOf, printOne } = usePrint()
+const printOpen = ref(false)
+const withPick = ref(true)
+function openPrint(pick) {
+  withPick.value = pick
+  printOpen.value = true
+}
+
 // 備貨清單：複製成純文字，方便貼到 LINE 或傳給倉庫
 async function copyList() {
   const lines = [
@@ -152,10 +163,11 @@ async function copyList() {
     </div>
 
     <div class="overview-head">
-      <h2 class="section num">{{ selLabel }} 出貨總覽</h2>
-      <button v-if="dayOrders.length" type="button" class="btn soft" @click="copyList">
-        <AppIcon name="copy" :size="18" /> 備貨清單
-      </button>
+      <h2 class="section num">{{ selLabel }} 總覽</h2>
+      <div v-if="dayOrders.length" class="btns">
+        <button type="button" class="btn soft" @click="copyList"><AppIcon name="copy" :size="18" /> 備貨清單</button>
+        <button type="button" class="btn primary" @click="openPrint(true)"><AppIcon name="printer" :size="18" /> 列印</button>
+      </div>
     </div>
 
     <template v-if="dayOrders.length">
@@ -174,7 +186,12 @@ async function copyList() {
         </div>
       </div>
 
-      <h2 class="section">當日商品需求統計</h2>
+      <div class="overview-head">
+        <h2 class="section">當日商品需求統計</h2>
+        <button type="button" class="btn soft" :disabled="printing.busy" aria-label="列印抓貨清單" @click="printOne(pickOf(selected, dayOrders, demand), '抓貨清單')">
+          <AppIcon name="printer" :size="16" /> 抓貨清單
+        </button>
+      </div>
       <table class="panel table">
         <thead>
           <tr><th scope="col">商品</th><th scope="col">規格</th><th scope="col" class="r">數量</th></tr>
@@ -189,14 +206,16 @@ async function copyList() {
       </table>
 
       <div class="overview-head">
-        <h2 class="section">對應客戶清單</h2>
-        <span class="progress num">已出貨 {{ shipped }} / {{ dayOrders.length }}</span>
+        <h2 class="section">對應客戶清單 <small class="progress num">已出貨 {{ shipped }} / {{ dayOrders.length }}</small></h2>
+        <button type="button" class="btn soft" aria-label="列印出貨單" @click="openPrint(false)"><AppIcon name="printer" :size="16" /> 出貨單</button>
       </div>
       <ul class="panel rows">
         <OrderRow v-for="o in dayOrders" :key="o.id" :order="o" meta="items" />
       </ul>
     </template>
     <p v-else class="panel empty">這天沒有出貨訂單</p>
+
+    <PrintSheet :open="printOpen" :date="selected" :label="selLabel" :orders="dayOrders" :demand="demand" :with-pick="withPick" @close="printOpen = false" />
   </section>
 </template>
 
@@ -292,12 +311,24 @@ async function copyList() {
   justify-content: space-between;
   gap: 12px;
 }
-.overview-head .btn {
+.overview-head > .btn,
+.btns {
+  flex: none;
   margin-top: 16px;
 }
+.btns {
+  display: flex;
+  gap: 8px;
+}
+.overview-head .btn {
+  padding-inline: 14px;
+}
 .progress {
-  margin-top: 16px;
-  font-size: 0.88rem;
+  display: block;
+  font-family: var(--font-sans);
+  font-size: 0.85rem;
+  font-weight: 400;
+  letter-spacing: 0;
   color: var(--muted);
 }
 .stats.three .wide {
