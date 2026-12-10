@@ -157,6 +157,21 @@ async function renameCategory(c, e) {
   }
 }
 
+// 「顯示在全部」：關掉後，這個分類的商品只有點分類或搜尋才看得到
+const inAll = (c) => c.show_in_all !== false
+const hiddenCat = (p) => categories.value.find((c) => c.id === p.category && !inAll(c))
+async function toggleInAll(c) {
+  const prev = inAll(c)
+  c.show_in_all = !prev
+  try {
+    await saveCategory({ id: c.id, show_in_all: !prev })
+    toast(prev ? `「${c.name}」不會出現在「全部」` : `「${c.name}」會顯示在「全部」`)
+  } catch {
+    c.show_in_all = prev
+    toast('更新失敗，請再試一次')
+  }
+}
+
 async function moveCategory(i, dir) {
   const list = categories.value
   const j = i + dir
@@ -364,7 +379,9 @@ async function toggleStar(p) {
     toast(
       removing
         ? `${p.name} 已取消人氣商品`
-        : `${p.name} 設為人氣商品${full.length ? `（${full.join('、')} 已滿 ${MAX_FEATURED} 樣，未加入）` : ''}`,
+        : `${p.name} 設為人氣商品${full.length ? `（${full.join('、')} 已滿 ${MAX_FEATURED} 樣，未加入）` : ''}${
+            hiddenCat(p) ? `，但「${hiddenCat(p).name}」不顯示在「全部」，不會排到最前面` : ''
+          }`,
     )
   } catch {
     toast('更新失敗，請再試一次')
@@ -600,7 +617,7 @@ async function remove() {
     </BottomSheet>
 
     <BottomSheet :open="catOpen" title="分類管理" @close="catOpen = false">
-      <p class="hint cat-hint">點名稱直接修改；前台只會顯示有上架商品的分類。</p>
+      <p class="hint cat-hint">點名稱直接修改；前台只會顯示有上架商品的分類，順序跟這裡一樣，排在「全部」右邊。關掉「顯示在全部」的分類，客人要點該分類或搜尋才看得到商品。</p>
       <ul class="cat-list">
         <li v-for="(c, i) in categories" :key="c.id">
           <div class="order-btns">
@@ -611,6 +628,10 @@ async function remove() {
           <input :id="`cat-${c.id}`" class="input" :value="c.name" maxlength="12" @change="renameCategory(c, $event)" @keydown.enter="$event.target.blur()" />
           <span class="cat-count num">{{ usage[c.id] || 0 }} 項</span>
           <button type="button" class="cat-del" :aria-label="`刪除 ${c.name}`" @click="removeCategory(c)"><AppIcon name="trash" :size="18" /></button>
+          <div class="cat-all">
+            <span aria-hidden="true">顯示在「全部」</span>
+            <button type="button" role="switch" class="switch" :aria-checked="inAll(c)" :aria-label="`${c.name} 顯示在全部`" @click="toggleInAll(c)" />
+          </div>
         </li>
       </ul>
       <form class="cat-add" @submit.prevent="addCategory">
@@ -675,8 +696,21 @@ async function remove() {
 }
 .cat-list li {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 4px 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+}
+.cat-all {
+  flex: 0 0 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 44px;
+  padding-left: 44px;
+  font-size: 0.9rem;
+  color: var(--ink-soft);
 }
 .cat-list .input {
   flex: 1;

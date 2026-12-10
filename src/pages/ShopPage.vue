@@ -25,7 +25,9 @@ const site = useSiteStore()
 const products = computed(() => site.products)
 const banners = computed(() => site.banners)
 const allCategories = ref([])
-const loading = computed(() => site.loading)
+const catsReady = ref(false)
+// 等分類也載入才顯示商品，避免不放在「全部」的商品先閃一下
+const loading = computed(() => site.loading || !catsReady.value)
 const error = computed(() => site.error)
 const active = ref('all')
 const keyword = ref('')
@@ -55,11 +57,17 @@ watch(
 )
 // 從購物車、完成頁回來時更新（KeepAlive 不會重新建立頁面）
 onActivated(() => (taste.value = readTaste(String(route.params.slug || ''))))
+// 不放在「全部」的分類（例如禮盒專區）：點該分類或用搜尋才看得到
+// 如果這個社區只賣這些分類，就照常顯示，不讓「全部」變成空的
+const hiddenCats = computed(() => {
+  const ids = new Set(allCategories.value.filter((c) => c.show_in_all === false).map((c) => c.id))
+  return products.value.some((p) => !ids.has(p.category)) ? ids : new Set()
+})
 const visible = computed(() => {
   const q = norm(keyword.value)
   const list = products.value.filter(
     (p) =>
-      (active.value === 'all' || p.category === active.value) &&
+      (active.value === 'all' ? q || !hiddenCats.value.has(p.category) : p.category === active.value) &&
       (!q || norm(p.name).includes(q) || norm(p.spec).includes(q)),
   )
   if (active.value !== 'all') return list
@@ -77,6 +85,7 @@ const visible = computed(() => {
 async function load(force = false) {
   const [c] = await Promise.all([fetchCategories().catch(() => []), site.load(String(route.params.slug), force)])
   allCategories.value = c
+  catsReady.value = true
   if (site.community) {
     applyQuery()
     cart.sync(site.products)

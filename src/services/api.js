@@ -304,9 +304,10 @@ export async function deleteProduct(id) {
    分類（共用）
    ===================================================================== */
 
+// show_in_all === false 的分類，商品不出現在前台的「全部」
 export async function fetchCategories() {
   if (!supabase) return clone(db().categories.sort((a, b) => a.sort_order - b.sort_order))
-  const { data, error } = await supabase.from('categories').select('id, name, sort_order').order('sort_order')
+  const { data, error } = await supabase.from('categories').select('*').order('sort_order')
   if (error) throw error
   return data
 }
@@ -324,7 +325,7 @@ export async function saveCategory(cat) {
   }
   const { id, ...fields } = cat
   const q = id ? supabase.from('categories').update(fields).eq('id', id) : supabase.from('categories').insert(fields)
-  const { data, error } = await q.select('id, name, sort_order').single()
+  const { data, error } = await q.select('*').single()
   if (error) throw error
   return data
 }
