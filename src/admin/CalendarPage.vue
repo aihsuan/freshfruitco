@@ -71,7 +71,11 @@ const dayOrders = computed(() =>
       `${a.sub_community || ''} ${a.unit || a.customer_name || ''}`.localeCompare(`${b.sub_community || ''} ${b.unit || b.customer_name || ''}`, 'zh-Hant'),
     ),
 )
-const demand = computed(() => productTotals(dayOrders.value))
+// 抓貨用：商品＋規格＋數量。訂單沒有存規格，用商品目前的規格（商品已刪除就留空）
+const demand = computed(() => {
+  const specs = new Map(store.products.map((p) => [p.id, p.spec]))
+  return productTotals(dayOrders.value).map((r) => ({ ...r, spec: specs.get(r.product_id) || '' }))
+})
 const shipped = computed(() => dayOrders.value.filter((o) => o.status === 'shipped').length)
 const selLabel = computed(() => {
   if (!selected.value) return ''
@@ -83,7 +87,7 @@ const selLabel = computed(() => {
 async function copyList() {
   const lines = [
     `【${selLabel.value} 備貨清單】共 ${dayOrders.value.length} 筆、${sumQty(dayOrders.value)} 件`,
-    ...demand.value.map((r) => `・${r.name} × ${r.qty}`),
+    ...demand.value.map((r) => `・${r.name}${r.spec ? `（${r.spec}）` : ''} × ${r.qty}`),
     '',
     '【客戶明細】',
     ...dayOrders.value.map((o) => {
@@ -173,11 +177,12 @@ async function copyList() {
       <h2 class="section">當日商品需求統計</h2>
       <table class="panel table">
         <thead>
-          <tr><th scope="col">商品</th><th scope="col" class="r">所需數量</th></tr>
+          <tr><th scope="col">商品</th><th scope="col">規格</th><th scope="col" class="r">數量</th></tr>
         </thead>
         <tbody>
           <tr v-for="r in demand" :key="r.product_id">
             <td>{{ r.name }}</td>
+            <td class="spec">{{ r.spec || '—' }}</td>
             <td class="r num"><strong>{{ r.qty }}</strong> 件</td>
           </tr>
         </tbody>
@@ -324,7 +329,15 @@ async function copyList() {
 .table tr + tr td {
   border-top: 1px solid var(--line);
 }
+.table .spec {
+  color: var(--ink-soft);
+}
+.table th + th,
+.table td + td {
+  padding-left: 0;
+}
 .table .r {
   text-align: right;
+  white-space: nowrap;
 }
 </style>
