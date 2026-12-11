@@ -112,6 +112,7 @@ const lead = computed(() => {
             <div v-if="order.customer_name"><dt>訂購人</dt><dd>{{ order.customer_name }}</dd></div>
           </template>
           <template v-if="shipsToOther(order)">
+            <div v-if="order.sender_name"><dt>寄件人</dt><dd>{{ order.sender_name }}　<span class="num">{{ order.sender_phone }}</span></dd></div>
             <div><dt>收件人</dt><dd>{{ order.recipient_name }}　<span class="num">{{ order.recipient_phone }}</span></dd></div>
             <div><dt>寄送地址</dt><dd>{{ fullAddress(order.recipient_city, order.recipient_district, order.recipient_address) }}</dd></div>
           </template>

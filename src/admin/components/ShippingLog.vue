@@ -50,12 +50,14 @@ const list = computed(() => {
         phone: o[`${r}_phone`] || '',
         address: fullAddress(o[`${r}_city`], o[`${r}_district`], o[`${r}_address`]),
         by: [community, o.unit, o.buyer_name || o.customer_name].filter(Boolean).join(' '),
+        from: o.sender_name || o.buyer_name || '',
+        fromPhone: o.sender_phone || o.buyer_phone || '',
         items: o.items.map((i) => `${i.name} × ${i.qty}`).join('、'),
         qty: o.items.reduce((n, i) => n + i.qty, 0),
         live: o.status !== 'cancelled',
       }
     })
-    .filter((x) => !q || norm(`${x.o.id}${x.to}${x.phone}${x.by}${x.address}`).includes(q))
+    .filter((x) => !q || norm(`${x.o.id}${x.to}${x.phone}${x.from}${x.fromPhone}${x.by}${x.address}`).includes(q))
     .sort((a, b) => b.o.delivery_date.localeCompare(a.o.delivery_date) || a.o.id.localeCompare(b.o.id))
 })
 const live = computed(() => list.value.filter((x) => x.live))
@@ -63,7 +65,7 @@ const feeTotal = computed(() => live.value.reduce((n, x) => n + (x.o.shipping_fe
 
 function download() {
   const rows = [
-    ['出貨日期', '訂單編號', '狀態', '實際出貨', '收件人', '收件電話', '寄送地址', '希望時段', '商品', '件數', '運費', '訂購人', '備註'],
+    ['出貨日期', '訂單編號', '狀態', '實際出貨', '收件人', '收件電話', '寄送地址', '希望時段', '商品', '件數', '運費', '寄件人', '寄件電話', '訂購人', '備註'],
     ...list.value.map((x) => [
       x.o.delivery_date,
       x.o.id,
@@ -76,6 +78,8 @@ function download() {
       x.items,
       x.qty,
       x.o.shipping_fee || 0,
+      x.from,
+      csvText(x.fromPhone),
       x.by,
       x.o.note || '',
     ]),
@@ -90,7 +94,7 @@ function download() {
     <div class="filters">
       <div>
         <label for="sq" class="sr-only">搜尋宅配紀錄</label>
-        <input id="sq" v-model="keyword" class="input" type="search" placeholder="搜尋收件人、電話、戶別或單號" />
+        <input id="sq" v-model="keyword" class="input" type="search" placeholder="搜尋姓名、電話、戶別或單號" />
       </div>
       <label for="sm" class="sr-only">出貨月份</label>
       <select id="sm" v-model="month" class="input month">
@@ -116,6 +120,7 @@ function download() {
         </p>
         <p>{{ x.address }}</p>
         <p class="sub">{{ x.items }}</p>
+        <p v-if="x.from" class="sub">寄件：{{ x.from }} <span class="num">{{ x.fromPhone }}</span></p>
         <p class="sub foot">
           <span>訂購：{{ x.by }}</span>
           <span class="num">運費 {{ x.o.shipping_fee ? money(x.o.shipping_fee) : '免運' }}</span>

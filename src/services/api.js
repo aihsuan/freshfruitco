@@ -531,7 +531,7 @@ function demoOrderId(d, c) {
 // order: { community_slug, delivery_date, payment_method, note, items: [{ product_id, qty }],
 //   社區取貨：unit（customer_name 選填）；辦公室：customer_name（訂購人）、deliver_by（幾點前送達，選填）；
 //   宅配：buyer_*、has_recipient、recipient_*；
-//   社區取貨、辦公室也可以寄給其他收件人（社區有開啟時）：has_recipient、recipient_*、ship_slot }
+//   社區取貨、辦公室也可以寄給其他收件人（社區有開啟時）：has_recipient、recipient_*、ship_slot、sender_name、sender_phone }
 // 回傳 { id, subtotal, shipping_fee, total, payment_label, payment_status, payment_token }
 // 金額與運費由資料庫依該社區設定重新計算
 export async function submitOrder(order, turnstileToken = '') {
@@ -617,6 +617,8 @@ export async function submitOrder(order, turnstileToken = '') {
           }
         : {}),
       ship_slot: ships ? order.ship_slot || '' : '',
+      sender_name: ships && !isDelivery ? (order.sender_name || '').trim() : '',
+      sender_phone: ships && !isDelivery ? cleanPhone(order.sender_phone) : '',
       delivery_date: order.delivery_date,
       payment_method: order.payment_method,
       payment_label,
@@ -650,6 +652,8 @@ export async function submitOrder(order, turnstileToken = '') {
     recipient_district: order.recipient_district,
     recipient_address: order.recipient_address,
     ship_slot: order.ship_slot || '',
+    sender_name: order.sender_name || '',
+    sender_phone: order.sender_phone || '',
     items: order.items.map((i) => ({ product_id: i.product_id, qty: i.qty })),
   }
   // 有設定 Turnstile：經過 Edge Function 驗證真人後下單；沒設定（尚未啟用）時直接呼叫資料庫

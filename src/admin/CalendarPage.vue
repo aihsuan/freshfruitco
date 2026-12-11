@@ -118,7 +118,7 @@ async function copyList() {
         const r = o.has_recipient
           ? `${o.recipient_name} ${o.recipient_phone} ${fullAddress(o.recipient_city, o.recipient_district, o.recipient_address)}`
           : `${o.buyer_name} ${o.buyer_phone} ${fullAddress(o.buyer_city, o.buyer_district, o.buyer_address)}`
-        const tail = `${o.ship_slot ? `（希望${slotLabel(o.ship_slot)}送達）` : ''}${shipsToOther(o) ? `（訂購 ${[o.sub_community, o.unit, o.customer_name].filter(Boolean).join(' ')}）` : ''}`
+        const tail = `${o.ship_slot ? `（希望${slotLabel(o.ship_slot)}送達）` : ''}${o.sender_name ? `（寄件 ${o.sender_name} ${o.sender_phone}）` : ''}${shipsToOther(o) ? `（訂購 ${[o.sub_community, o.unit, o.customer_name].filter(Boolean).join(' ')}）` : ''}`
         return `【宅配】${r}${tail}：${items}${o.note ? `（備註：${o.note}）` : ''}`
       }
       const who = o.unit

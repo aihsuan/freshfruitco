@@ -249,6 +249,7 @@ async function advance() {
             <div><dt>{{ order.sub_community ? '戶別' : '社區 / 戶別' }}</dt><dd>{{ order.sub_community ? '' : `${order.community} ` }}{{ order.unit }}</dd></div>
           </template>
           <template v-if="shipsToOther(order)">
+            <div v-if="order.sender_name"><dt>寄件人</dt><dd>{{ order.sender_name }}　<a class="num tel" :href="`tel:${order.sender_phone}`">{{ order.sender_phone }}</a></dd></div>
             <div><dt>收件人</dt><dd>{{ order.recipient_name }}　<a class="num tel" :href="`tel:${order.recipient_phone}`">{{ order.recipient_phone }}</a></dd></div>
             <div><dt>寄送地址</dt><dd>{{ fullAddress(order.recipient_city, order.recipient_district, order.recipient_address) }}</dd></div>
           </template>

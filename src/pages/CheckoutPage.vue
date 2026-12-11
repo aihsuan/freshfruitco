@@ -58,10 +58,16 @@ const form = reactive({
   recipient_district: '',
   recipient_address: '',
   ship_slot: '',
+  sender_name: saved.sender_name || '',
+  sender_phone: saved.sender_phone || '',
 })
 // 社區取貨、辦公室：社區有開啟時，可以改寄給其他收件人（例如送禮）；訂購人與付款方式不變，運費加進訂單
 const canShip = computed(() => !isDelivery.value && !!site.community?.allow_ship)
 const shipOther = computed(() => canShip.value && form.has_recipient)
+// 辦公室已經填了訂購人，寄件人先帶入同一個名字
+watch(shipOther, (on) => {
+  if (on && isOffice.value && !form.sender_name.trim()) form.sender_name = form.office_name.trim()
+})
 // 子社區：多個社區共用時才顯示「社區名稱」選單（只列後台設定的名稱）
 const subs = computed(() => (!isDelivery.value && !isOffice.value ? site.community?.sub_communities || [] : []))
 watch(
@@ -176,7 +182,11 @@ const rules = computed(() => {
     return ''
   }
   r.payment = () => (form.payment ? '' : '請選擇付款方式')
-  if (shipOther.value) Object.assign(r, recipientRules)
+  if (shipOther.value) {
+    r.sender_name = () => (filled(form.sender_name) ? '' : '請輸入寄件人姓名')
+    r.sender_phone = () => (validPhone(form.sender_phone) ? '' : '請輸入正確的電話（手機或市話）')
+    Object.assign(r, recipientRules)
+  }
   return r
 })
 
@@ -253,6 +263,8 @@ async function submit() {
           }
         : { has_recipient: false }),
       ship_slot: shipOther.value ? form.ship_slot : '',
+      sender_name: shipOther.value ? form.sender_name.trim() : '',
+      sender_phone: shipOther.value ? form.sender_phone.trim() : '',
       items: cart.lines.map((l) => ({
         product_id: l.product.id,
         name: l.product.name,
@@ -278,6 +290,8 @@ async function submit() {
         sub_community: order.sub_community || saved.sub_community || '',
         office_name: office ? order.customer_name : saved.office_name || '',
         payment: order.payment_method,
+        sender_name: order.sender_name || saved.sender_name || '',
+        sender_phone: order.sender_phone || saved.sender_phone || '',
         ...(delivery
           ? {
               buyer_name: order.buyer_name,
@@ -431,7 +445,7 @@ async function submit() {
           </select>
           <AppIcon name="chevron-down" class="select-icon" />
         </div>
-        <p id="e-date" class="error" role="alert">{{ errors.date }}</p>
+        <p id="e-date" class="error" role="alert">{{ !isOpenDate && site.community && !dates.length ? '目前沒有可選的出貨日期，請聯絡團主' : errors.date }}</p>
       </div>
 
       <fieldset class="field" aria-describedby="e-payment">
@@ -456,6 +470,16 @@ async function submit() {
           <span>寄給其他收件人 <small>宅配到指定地址</small></span>
         </label>
         <div v-if="shipOther" class="ship-box">
+          <div class="field">
+            <label for="f-sender-name" class="label">寄件人姓名</label>
+            <input id="f-sender-name" v-model="form.sender_name" class="input" :class="{ invalid: errors.sender_name }" placeholder="請輸入寄件人姓名" autocomplete="name" maxlength="40" :aria-invalid="!!errors.sender_name" aria-describedby="e-sender-name" />
+            <p id="e-sender-name" class="error" role="alert">{{ errors.sender_name }}</p>
+          </div>
+          <div class="field">
+            <label for="f-sender-phone" class="label">寄件人電話</label>
+            <input id="f-sender-phone" v-model="form.sender_phone" class="input num" :class="{ invalid: errors.sender_phone }" type="tel" inputmode="tel" placeholder="手機或市話，例 0912345678" autocomplete="tel" maxlength="20" :aria-invalid="!!errors.sender_phone" aria-describedby="e-sender-phone" />
+            <p id="e-sender-phone" class="error" role="alert">{{ errors.sender_phone }}</p>
+          </div>
           <AddressFields :form="form" :errors="errors" who="recipient" label="收件人地址" />
           <div class="field">
             <label for="f-ship-slot" class="label">希望送達時段 <span class="tag">選填</span></label>

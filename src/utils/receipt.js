@@ -64,12 +64,15 @@ const strong = (text) => wrap(text, LINE_W).map((t) => ({ text: t, bold: true })
 const large = (text) => wrap(text, LINE_W / 2).map((t) => ({ text: t, bold: true, w: 2, h: 2 }))
 
 // 宅配的聯絡資料：{ to, toPhone, address, buyer, buyerPhone }；沒有 buyer＝訂購人就是收件人，只印一次
-const contactLines = ({ to, toPhone, address, buyer, buyerPhone }) => [
-  ...strong(buyer ? '收件人' : '訂購人／收件人'),
+// 社區／辦公室寄給別人：{ sender, senderPhone, from }，印寄件人，from 是訂購的社區戶別（對單用）
+const contactLines = ({ to, toPhone, address, buyer, buyerPhone, sender, senderPhone, from }) => [
+  ...strong(buyer || from ? '收件人' : '訂購人／收件人'),
   ...large(to),
   ...normal(toPhone),
   ...normal(address),
   ...(buyer ? [{ text: DASH }, ...strong('訂購人'), ...normal(`${buyer} ${buyerPhone}`)] : []),
+  ...(sender ? [{ text: DASH }, ...strong('寄件人'), ...normal(`${sender} ${senderPhone}`)] : []),
+  ...(from ? [...(sender ? [] : [{ text: DASH }]), ...normal(`訂購：${from}`)] : []),
 ]
 
 // 蓋章（簽名）處：留空白行（一行約 4mm）；signed＝已出貨的日期，沒有就留空手寫

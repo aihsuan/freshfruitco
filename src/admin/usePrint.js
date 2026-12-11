@@ -18,8 +18,11 @@ function contactOf(o) {
     to: o[`${r}_name`],
     toPhone: o[`${r}_phone`],
     address: fullAddress(o[`${r}_city`], o[`${r}_district`], o[`${r}_address`]),
-    // 社區取貨／辦公室寄給別人時，訂購人印「社區 戶別 姓名」
-    ...(o.has_recipient ? { buyer: o.buyer_name || [o.sub_community || o.community, o.unit, o.customer_name].filter(Boolean).join(' '), buyerPhone: o.buyer_phone || '' } : {}),
+    ...(shipsToOther(o)
+      ? { sender: o.sender_name || '', senderPhone: o.sender_phone || '', from: [o.sub_community || o.community, o.unit, o.customer_name].filter(Boolean).join(' ') }
+      : o.has_recipient
+        ? { buyer: o.buyer_name, buyerPhone: o.buyer_phone }
+        : {}),
   }
 }
 

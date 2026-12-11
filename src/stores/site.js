@@ -57,10 +57,10 @@ export const useSiteStore = defineStore('site', () => {
     return 'open'
   })
 
-  // 客戶可選的出貨日期：今天以後
+  // 客戶可選的出貨日期：後台設定的日期，含當天（要停止當天下單就移除日期或設截止時間）
   const deliveryDates = computed(() => {
     const today = isoDate(new Date())
-    return (community.value?.delivery_dates || []).filter((d) => d > today).sort()
+    return (community.value?.delivery_dates || []).filter((d) => d >= today).sort()
   })
 
   // 相容舊程式：settings 物件
