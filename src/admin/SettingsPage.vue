@@ -469,10 +469,10 @@ async function removeBanner(b) {
 
       <div v-if="settings.order_form !== 'delivery'" class="pause-row ship-row">
         <span>
-          <strong>可寄給其他收件人</strong>
+          <strong>宅配服務</strong>
           <small>打開後，結帳時客人可以改成宅配到別的地址。運費加進訂單，由訂購人照原本的方式付款。</small>
         </span>
-        <button type="button" role="switch" class="switch" :aria-checked="settings.allow_ship" aria-label="可寄給其他收件人" @click="(settings.allow_ship = !settings.allow_ship), touch()" />
+        <button type="button" role="switch" class="switch" :aria-checked="settings.allow_ship" aria-label="宅配服務" @click="(settings.allow_ship = !settings.allow_ship), touch()" />
       </div>
 
       <template v-if="shipOn">

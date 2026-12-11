@@ -340,7 +340,7 @@ async function submit() {
             </select>
             <AppIcon name="chevron-down" class="select-icon" />
           </div>
-          <p class="error muted-line">{{ shipOther ? '寄給其他收件人時不適用，請改選下方的送達時段' : '' }}</p>
+          <p class="error muted-line">{{ shipOther ? '使用宅配服務時不適用，請改選下方的送達時段' : '' }}</p>
         </div>
       </template>
 
@@ -435,7 +435,7 @@ async function submit() {
       <template v-if="canShip">
         <label class="check-row">
           <input id="f-ship-other" v-model="form.has_recipient" type="checkbox" />
-          <span>寄給其他收件人 <small>宅配到指定地址</small></span>
+          <span>宅配服務 <small>宅配到指定地址</small></span>
         </label>
         <section v-if="shipOther" class="waybill" aria-labelledby="wb-title">
           <header class="wb-head">
