@@ -440,7 +440,6 @@ async function submit() {
         <section v-if="shipOther" class="waybill" aria-labelledby="wb-title">
           <header class="wb-head">
             <h2 id="wb-title" class="serif"><AppIcon name="box" :size="20" /> 宅配單</h2>
-            <p>寄件人可以和上面的訂購人不同，例如用家人的名字送禮。</p>
           </header>
           <h3 class="wb-part">寄件人</h3>
           <div class="field">
@@ -470,8 +469,7 @@ async function submit() {
             <AppIcon name="box" :size="16" />
             <span>
               免運地區：{{ freeText || '無' }}；其他地區宅配費 {{ money(site.community?.shipping_fee || 0) }}。<br />
-              運費加在這張訂單，由訂購人付款，不會向收件人收款。<br />
-              出貨日期是寄出的日期，送達時間依物流而定。一張訂單寄一個地址。
+              一張訂單寄一個地址。
             </span>
           </p>
         </section>
@@ -548,12 +546,6 @@ async function submit() {
 }
 .wb-head h2 :deep(svg) {
   color: var(--primary-ink);
-}
-.wb-head p {
-  margin: 6px 0 0;
-  color: var(--muted);
-  font-size: 0.88rem;
-  line-height: 1.5;
 }
 .wb-part {
   margin: 18px 0 12px;
