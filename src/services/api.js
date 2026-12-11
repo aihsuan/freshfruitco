@@ -49,7 +49,7 @@ export async function fetchStorefront(slug) {
       .filter((b) => !b.community_id || b.community_id === c.id)
       .sort((a, b) => (a.community_id ? 1 : 0) - (b.community_id ? 1 : 0) || a.sort_order - b.sort_order)
     const sub_communities = c.order_form === 'unit' ? c.sub_communities || [] : []
-    return clone({ community: { ...c, sub_communities, payment_methods: normalizePayments(c.payment_methods) }, products, banners })
+    return clone({ community: { ...c, allow_ship: !!c.allow_ship && c.order_form !== 'delivery', sub_communities, payment_methods: normalizePayments(c.payment_methods) }, products, banners })
   }
   const { data, error } = await supabase.rpc('get_storefront', { p_slug: slug })
   if (error) throw error
@@ -530,7 +530,8 @@ function demoOrderId(d, c) {
 
 // order: { community_slug, delivery_date, payment_method, note, items: [{ product_id, qty }],
 //   社區取貨：unit（customer_name 選填）；辦公室：customer_name（訂購人）、deliver_by（幾點前送達，選填）；
-//   宅配：buyer_*、has_recipient、recipient_* }
+//   宅配：buyer_*、has_recipient、recipient_*；
+//   社區取貨、辦公室也可以寄給其他收件人（社區有開啟時）：has_recipient、recipient_*、ship_slot }
 // 回傳 { id, subtotal, shipping_fee, total, payment_label, payment_status, payment_token }
 // 金額與運費由資料庫依該社區設定重新計算
 export async function submitOrder(order, turnstileToken = '') {
@@ -548,16 +549,17 @@ export async function submitOrder(order, turnstileToken = '') {
       if (!order.buyer_name?.trim()) throw new Error('請填寫訂購人姓名')
       if (!validPhone(order.buyer_phone)) throw new Error('請填寫正確的訂購人電話')
       if (!order.buyer_city || !order.buyer_district || !order.buyer_address?.trim()) throw new Error('請填寫完整的訂購人地址')
-      if (order.has_recipient) {
-        if (!order.recipient_name?.trim()) throw new Error('請填寫收件人姓名')
-        if (!validPhone(order.recipient_phone)) throw new Error('請填寫正確的收件人電話')
-        if (!order.recipient_city || !order.recipient_district || !order.recipient_address?.trim()) throw new Error('請填寫完整的收件人地址')
-      }
     } else {
       if (!order.unit?.trim()) throw new Error('請填寫戶別')
       const subs = c.sub_communities || []
       if (subs.length && !order.sub_community) throw new Error('請選擇社區名稱')
       if (subs.length && !subs.includes(order.sub_community)) throw new Error('這個社區名稱已不在選項中，請重新選擇')
+    }
+    if (order.has_recipient && !isDelivery && !c.allow_ship) throw new Error('目前沒有提供寄給其他收件人，請取消勾選後再送出')
+    if (order.has_recipient) {
+      if (!order.recipient_name?.trim()) throw new Error('請填寫收件人姓名')
+      if (!validPhone(order.recipient_phone)) throw new Error('請填寫正確的收件人電話')
+      if (!order.recipient_city || !order.recipient_district || !order.recipient_address?.trim()) throw new Error('請填寫完整的收件人地址')
     }
     if (c.date_mode === 'open') {
       const { min, max } = openDateRange(c)
@@ -574,7 +576,8 @@ export async function submitOrder(order, turnstileToken = '') {
       return { product_id: i.product_id, name: s.p.name, price: s.price, qty: i.qty }
     })
     const subtotal = items.reduce((n, i) => n + i.price * i.qty, 0)
-    const fee = isDelivery
+    const ships = isDelivery || !!order.has_recipient
+    const fee = ships
       ? shippingFee(c, order.has_recipient ? order.recipient_city : order.buyer_city, order.has_recipient ? order.recipient_district : order.buyer_district) || 0
       : 0
     const total = subtotal + fee
@@ -590,7 +593,7 @@ export async function submitOrder(order, turnstileToken = '') {
       customer_name: isDelivery ? order.buyer_name.trim() : (order.customer_name || '').trim(),
       unit: isDelivery || isOffice ? '' : order.unit,
       sub_community: !isDelivery && !isOffice && (c.sub_communities || []).length ? order.sub_community : '',
-      deliver_by: isOffice && /^([01]\d|2[0-3]):[0-5]\d$/.test(order.deliver_by || '') ? order.deliver_by : '',
+      deliver_by: isOffice && !ships && /^([01]\d|2[0-3]):[0-5]\d$/.test(order.deliver_by || '') ? order.deliver_by : '',
       note: (order.note || '').trim().slice(0, 300),
       subtotal,
       shipping_fee: fee,
@@ -601,18 +604,19 @@ export async function submitOrder(order, turnstileToken = '') {
             buyer_city: order.buyer_city,
             buyer_district: order.buyer_district,
             buyer_address: order.buyer_address.trim(),
-            has_recipient: !!order.has_recipient,
-            ...(order.has_recipient
-              ? {
-                  recipient_name: order.recipient_name.trim(),
-                  recipient_phone: cleanPhone(order.recipient_phone),
-                  recipient_city: order.recipient_city,
-                  recipient_district: order.recipient_district,
-                  recipient_address: order.recipient_address.trim(),
-                }
-              : {}),
           }
         : {}),
+      has_recipient: !!order.has_recipient,
+      ...(order.has_recipient
+        ? {
+            recipient_name: order.recipient_name.trim(),
+            recipient_phone: cleanPhone(order.recipient_phone),
+            recipient_city: order.recipient_city,
+            recipient_district: order.recipient_district,
+            recipient_address: order.recipient_address.trim(),
+          }
+        : {}),
+      ship_slot: ships ? order.ship_slot || '' : '',
       delivery_date: order.delivery_date,
       payment_method: order.payment_method,
       payment_label,
@@ -645,6 +649,7 @@ export async function submitOrder(order, turnstileToken = '') {
     recipient_city: order.recipient_city,
     recipient_district: order.recipient_district,
     recipient_address: order.recipient_address,
+    ship_slot: order.ship_slot || '',
     items: order.items.map((i) => ({ product_id: i.product_id, qty: i.qty })),
   }
   // 有設定 Turnstile：經過 Edge Function 驗證真人後下單；沒設定（尚未啟用）時直接呼叫資料庫
@@ -912,6 +917,7 @@ export async function lookupOrder(slug, orderId, identifier) {
       sub_community: o.sub_community || '',
       customer_name: !o.unit && o.buyer_name == null ? o.customer_name : null,
       deliver_by: o.deliver_by || '',
+      ship_slot: o.ship_slot || '',
       buyer_name: o.buyer_name ?? null,
       buyer_phone: ph.length >= 7 ? ph.slice(0, 4) + '•'.repeat(ph.length - 7) + ph.slice(-3) : ph ? '•••' : '',
       ship_area: o.has_recipient ? `${o.recipient_city}${o.recipient_district}` : `${o.buyer_city || ''}${o.buyer_district || ''}`,

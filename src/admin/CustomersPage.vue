@@ -7,11 +7,13 @@ import MonthBars from './components/MonthBars.vue'
 import DonutChart from './components/DonutChart.vue'
 import { kindNamer } from '../utils/kinds'
 import MonthlyCustomers from './components/MonthlyCustomers.vue'
+import ShippingLog from './components/ShippingLog.vue'
 
-// 分頁：消費紀錄｜月結客戶（之後可再加其他分析）
+// 分頁：消費紀錄｜月結客戶｜宅配紀錄
 const TABS = [
   { id: 'history', label: '消費紀錄' },
   { id: 'monthly', label: '月結客戶' },
+  { id: 'shipping', label: '宅配紀錄' },
 ]
 const TAB_KEY = 'ffc-admin-customers-tab'
 const tab = ref(TABS.some((t) => t.id === sessionStorage.getItem(TAB_KEY)) ? sessionStorage.getItem(TAB_KEY) : 'history')
@@ -161,6 +163,7 @@ async function pick(c) {
     </div>
 
     <MonthlyCustomers v-if="tab === 'monthly'" />
+    <ShippingLog v-else-if="tab === 'shipping'" />
 
     <template v-else>
     <div class="filters">

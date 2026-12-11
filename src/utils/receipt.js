@@ -116,13 +116,14 @@ export const customerSignReceipt = ({ place, to, name, items, date, id, signed }
   ...stampLines(4, signed, '客戶簽名'),
 ]
 
-// 出貨單：{ place, to, name, contact, by, items, note, seq, date, id }；不印價格與收款方式
+// 出貨單：{ place, to, name, contact, by, slot, items, note, seq, date, id }；不印價格與收款方式
 // 宅配給 contact（收件人、訂購人、電話、地址），其他給 to（戶別或訂購人）與選填的 name
-export function slipReceipt({ place, to, name, contact, by, items, note, seq, date, id }) {
+export function slipReceipt({ place, to, name, contact, by, slot, items, note, seq, date, id }) {
   return [
     ...strong(place),
     ...(contact ? contactLines(contact) : [...large(to), ...normal(name)]),
     ...(by ? [{ text: `${by} 前送達`, bold: true, h: 2 }] : []),
+    ...(slot ? [{ text: `希望${slot}送達`, bold: true, h: 2 }] : []),
     rule,
     ...itemLines(items),
     rule,

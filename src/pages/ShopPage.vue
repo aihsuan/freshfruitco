@@ -10,6 +10,7 @@ import { MEDIA } from '../config/media'
 import { decodeCart } from '../utils/shareCart'
 import { FEATURES } from '../config/features'
 import { money } from '../utils/format'
+import { slotLabel } from '../utils/shipping'
 import ProductCard from '../components/ProductCard.vue'
 import { readTaste } from '../utils/taste'
 import BannerCarousel from '../components/BannerCarousel.vue'
@@ -345,6 +346,7 @@ watch(
               <div><dt>付款方式</dt><dd>{{ lk.result.payment_label }}</dd></div>
               <div v-if="lk.result.buyer_name"><dt>訂購人</dt><dd>{{ lk.result.buyer_name }} <span class="num">{{ lk.result.buyer_phone }}</span></dd></div>
               <div v-if="lk.result.ship_area"><dt>寄送地區</dt><dd>{{ lk.result.ship_area }}</dd></div>
+              <div v-if="lk.result.ship_slot"><dt>希望時段</dt><dd>{{ slotLabel(lk.result.ship_slot) }}</dd></div>
               <div v-if="!lk.result.buyer_name && lk.result.unit"><dt>戶別</dt><dd>{{ lk.result.sub_community ? `${lk.result.sub_community} ` : '' }}{{ lk.result.unit }}</dd></div>
               <div v-if="lk.result.customer_name"><dt>訂購人</dt><dd>{{ lk.result.customer_name }}</dd></div>
               <div v-if="lk.result.deliver_by"><dt>送達時間</dt><dd class="num">{{ lk.result.deliver_by }} 前</dd></div>

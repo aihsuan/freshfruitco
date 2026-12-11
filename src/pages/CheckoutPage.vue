@@ -12,9 +12,10 @@ import { saveLastOrder, savePendingPay } from '../utils/lastOrder'
 import { notePurchased } from '../utils/taste'
 import { mountTurnstile, turnstileEnabled } from '../utils/turnstile'
 import { logError } from '../utils/errorLog'
-import { shippingFee, validPhone, openDateRange, freeZoneText } from '../utils/shipping'
-import { TW_CITIES, TW_DISTRICTS, zipOf } from '../data/twDistricts'
+import { shippingFee, validPhone, openDateRange, freeZoneText, SHIP_SLOTS } from '../utils/shipping'
+import { TW_DISTRICTS } from '../data/twDistricts'
 import { money } from '../utils/format'
+import AddressFields from '../components/AddressFields.vue'
 import PageHeader from '../components/PageHeader.vue'
 import AppIcon from '../components/AppIcon.vue'
 
@@ -56,7 +57,11 @@ const form = reactive({
   recipient_city: '',
   recipient_district: '',
   recipient_address: '',
+  ship_slot: '',
 })
+// 社區取貨、辦公室：社區有開啟時，可以改寄給其他收件人（例如送禮）；訂購人與付款方式不變，運費加進訂單
+const canShip = computed(() => !isDelivery.value && !!site.community?.allow_ship)
+const shipOther = computed(() => canShip.value && form.has_recipient)
 // 子社區：多個社區共用時才顯示「社區名稱」選單（只列後台設定的名稱）
 const subs = computed(() => (!isDelivery.value && !isOffice.value ? site.community?.sub_communities || [] : []))
 watch(
@@ -137,12 +142,18 @@ watch(
 // 運費：依收件地址（有填不同收件人就用收件人的）
 const shipCity = computed(() => (form.has_recipient ? form.recipient_city : form.buyer_city))
 const shipDistrict = computed(() => (form.has_recipient ? form.recipient_district : form.buyer_district))
-const fee = computed(() => (isDelivery.value ? shippingFee(site.community, shipCity.value, shipDistrict.value) : 0))
+const fee = computed(() => (isDelivery.value || shipOther.value ? shippingFee(site.community, shipCity.value, shipDistrict.value) : 0))
 const grand = computed(() => cart.total + (fee.value || 0))
 const freeText = computed(() => freeZoneText(site.community?.free_zones))
 
 // 檢查規則：回傳錯誤訊息或空字串
 const filled = (v) => String(v ?? '').trim() !== ''
+const recipientRules = {
+  recipient_name: () => (filled(form.recipient_name) ? '' : '請輸入收件人姓名'),
+  recipient_phone: () => (validPhone(form.recipient_phone) ? '' : '請輸入正確的電話（手機或市話）'),
+  recipient_address: () =>
+    form.recipient_city && form.recipient_district && filled(form.recipient_address) ? '' : '請選擇縣市、區並填寫詳細地址',
+}
 const rules = computed(() => {
   const r = {}
   if (isDelivery.value) {
@@ -150,12 +161,7 @@ const rules = computed(() => {
     r.buyer_phone = () => (validPhone(form.buyer_phone) ? '' : '請輸入正確的電話（手機或市話）')
     r.buyer_address = () =>
       form.buyer_city && form.buyer_district && filled(form.buyer_address) ? '' : '請選擇縣市、區並填寫詳細地址'
-    if (form.has_recipient) {
-      r.recipient_name = () => (filled(form.recipient_name) ? '' : '請輸入收件人姓名')
-      r.recipient_phone = () => (validPhone(form.recipient_phone) ? '' : '請輸入正確的電話（手機或市話）')
-      r.recipient_address = () =>
-        form.recipient_city && form.recipient_district && filled(form.recipient_address) ? '' : '請選擇縣市、區並填寫詳細地址'
-    }
+    if (form.has_recipient) Object.assign(r, recipientRules)
   } else if (isOffice.value) {
     r.office_name = () => (filled(form.office_name) ? '' : '請輸入訂購人')
   } else {
@@ -170,6 +176,7 @@ const rules = computed(() => {
     return ''
   }
   r.payment = () => (form.payment ? '' : '請選擇付款方式')
+  if (shipOther.value) Object.assign(r, recipientRules)
   return r
 })
 
@@ -221,7 +228,7 @@ async function submit() {
       customer_name: delivery ? form.buyer_name.trim() : office ? form.office_name.trim() : FEATURES.collectName ? form.name.trim() : '',
       unit: delivery || office ? '' : form.unit.trim(),
       sub_community: !delivery && !office && subs.value.length ? form.sub_community : '',
-      deliver_by: office ? form.deliver_by : '',
+      deliver_by: office && !shipOther.value ? form.deliver_by : '',
       delivery_date: form.date,
       payment_method: form.payment,
       payment_label: payments.value.find((p) => p.value === form.payment)?.label,
@@ -233,18 +240,19 @@ async function submit() {
             buyer_city: form.buyer_city,
             buyer_district: form.buyer_district,
             buyer_address: form.buyer_address.trim(),
-            has_recipient: form.has_recipient,
-            ...(form.has_recipient
-              ? {
-                  recipient_name: form.recipient_name.trim(),
-                  recipient_phone: form.recipient_phone.trim(),
-                  recipient_city: form.recipient_city,
-                  recipient_district: form.recipient_district,
-                  recipient_address: form.recipient_address.trim(),
-                }
-              : {}),
           }
         : {}),
+      ...((delivery || shipOther.value) && form.has_recipient
+        ? {
+            has_recipient: true,
+            recipient_name: form.recipient_name.trim(),
+            recipient_phone: form.recipient_phone.trim(),
+            recipient_city: form.recipient_city,
+            recipient_district: form.recipient_district,
+            recipient_address: form.recipient_address.trim(),
+          }
+        : { has_recipient: false }),
+      ship_slot: shipOther.value ? form.ship_slot : '',
       items: cart.lines.map((l) => ({
         product_id: l.product.id,
         name: l.product.name,
@@ -344,13 +352,13 @@ async function submit() {
         <div class="field">
           <label for="f-deliver-by" class="label">希望幾點前送達 <span class="tag">選填</span></label>
           <div class="select-wrap">
-            <select id="f-deliver-by" v-model="form.deliver_by" class="input num" :class="{ placeholder: !form.deliver_by }">
+            <select id="f-deliver-by" v-model="form.deliver_by" class="input num" :class="{ placeholder: !form.deliver_by }" :disabled="shipOther">
               <option value="">不指定</option>
               <option v-for="t in DELIVER_TIMES" :key="t" :value="t">{{ t }} 前</option>
             </select>
             <AppIcon name="chevron-down" class="select-icon" />
           </div>
-          <p class="error" aria-hidden="true" />
+          <p class="error muted-line">{{ shipOther ? '寄給其他收件人時不適用，請改選下方的送達時段' : '' }}</p>
         </div>
       </template>
 
@@ -400,43 +408,7 @@ async function submit() {
             </label>
           </template>
           <template v-if="blk.show">
-            <template v-if="blk.key === 'recipient'">
-              <div class="field">
-                <label for="f-recipient-name" class="label">收件人姓名</label>
-                <input id="f-recipient-name" v-model="form.recipient_name" class="input" :class="{ invalid: errors.recipient_name }" placeholder="請輸入收件人姓名" maxlength="40" :aria-invalid="!!errors.recipient_name" aria-describedby="e-recipient-name" />
-                <p id="e-recipient-name" class="error" role="alert">{{ errors.recipient_name }}</p>
-              </div>
-              <div class="field">
-                <label for="f-recipient-phone" class="label">收件人電話</label>
-                <input id="f-recipient-phone" v-model="form.recipient_phone" class="input num" :class="{ invalid: errors.recipient_phone }" type="tel" inputmode="tel" placeholder="手機或市話" maxlength="20" :aria-invalid="!!errors.recipient_phone" aria-describedby="e-recipient-phone" />
-                <p id="e-recipient-phone" class="error" role="alert">{{ errors.recipient_phone }}</p>
-              </div>
-            </template>
-            <fieldset class="field addr" :aria-describedby="`e-${blk.key}-address`">
-              <legend class="label">{{ blk.label }}</legend>
-              <div class="addr-row">
-                <div class="select-wrap">
-                  <label :for="`f-${blk.key}-city`" class="sr-only">縣市</label>
-                  <select :id="`f-${blk.key}-city`" v-model="form[`${blk.key}_city`]" class="input" :class="{ placeholder: !form[`${blk.key}_city`], invalid: errors[`${blk.key}_address`] && !form[`${blk.key}_city`] }">
-                    <option value="" disabled>請選擇縣市</option>
-                    <option v-for="c in TW_CITIES" :key="c" :value="c">{{ c }}</option>
-                  </select>
-                  <AppIcon name="chevron-down" class="select-icon" />
-                </div>
-                <div class="select-wrap">
-                  <label :for="`f-${blk.key}-district`" class="sr-only">鄉鎮市區</label>
-                  <select :id="`f-${blk.key}-district`" v-model="form[`${blk.key}_district`]" class="input" :class="{ placeholder: !form[`${blk.key}_district`], invalid: errors[`${blk.key}_address`] && form[`${blk.key}_city`] && !form[`${blk.key}_district`] }" :disabled="!form[`${blk.key}_city`]">
-                    <option value="" disabled>請選擇區域</option>
-                    <option v-for="d in districtsOf(blk.key)" :key="d" :value="d">{{ d }}</option>
-                  </select>
-                  <AppIcon name="chevron-down" class="select-icon" />
-                </div>
-              </div>
-              <p v-if="zipOf(form[`${blk.key}_city`], form[`${blk.key}_district`])" class="zip num">郵遞區號 {{ zipOf(form[`${blk.key}_city`], form[`${blk.key}_district`]) }}</p>
-              <label :for="`f-${blk.key}-address`" class="sr-only">詳細地址</label>
-              <input :id="`f-${blk.key}-address`" v-model="form[`${blk.key}_address`]" class="input addr-detail" :class="{ invalid: errors[`${blk.key}_address`] && !form[`${blk.key}_address`].trim() }" placeholder="路名、巷弄、門牌、樓層" maxlength="120" />
-              <p :id="`e-${blk.key}-address`" class="error" role="alert">{{ errors[`${blk.key}_address`] }}</p>
-            </fieldset>
+            <AddressFields :form="form" :errors="errors" :who="blk.key" :label="blk.label" />
           </template>
         </template>
         <p class="ship-note">
@@ -477,6 +449,36 @@ async function submit() {
         <p id="e-payment" class="error" role="alert">{{ errors.payment }}</p>
       </fieldset>
 
+      <!-- 寄給其他收件人（社區有開啟時） -->
+      <template v-if="canShip">
+        <label class="check-row">
+          <input id="f-ship-other" v-model="form.has_recipient" type="checkbox" />
+          <span>寄給其他收件人 <small>宅配到指定地址</small></span>
+        </label>
+        <div v-if="shipOther" class="ship-box">
+          <AddressFields :form="form" :errors="errors" who="recipient" label="收件人地址" />
+          <div class="field">
+            <label for="f-ship-slot" class="label">希望送達時段 <span class="tag">選填</span></label>
+            <div class="select-wrap">
+              <select id="f-ship-slot" v-model="form.ship_slot" class="input" :class="{ placeholder: !form.ship_slot }">
+                <option value="">不指定</option>
+                <option v-for="t in SHIP_SLOTS" :key="t.id" :value="t.id">{{ t.label }}</option>
+              </select>
+              <AppIcon name="chevron-down" class="select-icon" />
+            </div>
+            <p class="error" aria-hidden="true" />
+          </div>
+          <p class="ship-note">
+            <AppIcon name="box" :size="16" />
+            <span>
+              免運地區：{{ freeText || '無' }}；其他地區宅配費 {{ money(site.community?.shipping_fee || 0) }}。<br />
+              運費加在這張訂單，由訂購人付款，不會向收件人收款。<br />
+              出貨日期是寄出的日期，送達時間依物流而定。一張訂單寄一個地址。
+            </span>
+          </p>
+        </div>
+      </template>
+
       <div class="field">
         <label for="f-note" class="label">備註 <span class="tag">選填</span></label>
         <textarea id="f-note" v-model="form.note" class="input note" rows="3" maxlength="300" :placeholder="isOffice ? '例：請送 XX 部門、請放櫃檯或會議室' : '例：請放管理室、下午才在家'" />
@@ -488,7 +490,7 @@ async function submit() {
     </form>
 
     <footer class="dock">
-      <div v-if="isDelivery" class="breakdown num">
+      <div v-if="isDelivery || shipOther" class="breakdown num">
         <span>商品小計 {{ money(cart.total) }}</span>
         <span>運費 {{ fee === null ? '選擇地址後計算' : fee === 0 ? '免運' : money(fee) }}</span>
       </div>
@@ -509,23 +511,8 @@ async function submit() {
   </div>
 </template>
 
+<style scoped src="../components/form-fields.css"></style>
 <style scoped>
-.addr {
-  margin-bottom: 6px;
-}
-.addr-row {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
-}
-.addr-detail {
-  margin-top: 10px;
-}
-.zip {
-  margin: 6px 2px 0;
-  font-size: 0.82rem;
-  color: var(--muted);
-}
 .check-row {
   display: flex;
   align-items: center;
@@ -539,6 +526,25 @@ async function submit() {
   width: 22px;
   height: 22px;
   accent-color: var(--primary);
+}
+.check-row small {
+  margin-left: 4px;
+  color: var(--muted);
+  font-size: 0.85rem;
+  font-weight: 500;
+}
+.ship-box {
+  margin-bottom: 4px;
+}
+.ship-box .ship-note {
+  margin-top: 0;
+}
+.error.muted-line {
+  color: var(--muted);
+}
+.input:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 .ship-note {
   display: flex;
@@ -579,22 +585,6 @@ async function submit() {
   margin: 0;
   padding: 12px 22px 24px;
 }
-.field {
-  margin: 0 0 6px;
-  padding: 0;
-  border: 0;
-  min-width: 0;
-}
-.label {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 0;
-  margin-bottom: 10px;
-  font-size: 1.08rem;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-}
 .tag {
   padding: 3px 12px;
   border-radius: var(--radius-pill);
@@ -604,58 +594,11 @@ async function submit() {
   font-weight: 500;
 }
 
-.input {
-  width: 100%;
-  min-height: 56px;
-  padding: 0 18px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
-  font-size: 1.05rem;
-  box-shadow:
-    inset 0 1px 2px rgba(90, 60, 35, 0.05),
-    0 1px 0 rgba(255, 255, 255, 0.8);
-  transition:
-    border-color 180ms,
-    box-shadow 180ms;
-  appearance: none;
-}
-.input::placeholder,
-.input.placeholder {
-  color: #8f8a80;
-}
-.input:focus {
-  outline: none;
-  border-color: var(--primary);
-  box-shadow:
-    0 0 0 4px rgba(166, 95, 70, 0.16),
-    inset 0 1px 2px rgba(90, 60, 35, 0.05);
-}
 .input.readonly {
   background: var(--surface-sunk);
   color: var(--muted);
   box-shadow: var(--shadow-inset);
 }
-.input.invalid {
-  border-color: var(--danger);
-}
-
-.select-wrap {
-  position: relative;
-}
-.select-wrap .input {
-  padding-right: 48px;
-  cursor: pointer;
-}
-.select-icon {
-  position: absolute;
-  right: 16px;
-  top: 50%;
-  translate: 0 -50%;
-  pointer-events: none;
-  color: var(--ink-soft);
-}
-
 .options {
   display: grid;
   gap: 12px;
@@ -713,13 +656,6 @@ async function submit() {
 }
 .option.on .radio::after {
   transform: scale(1);
-}
-
-.error {
-  min-height: 1.4em;
-  margin: 6px 2px 8px;
-  font-size: 0.88rem;
-  color: var(--danger);
 }
 
 .dock {

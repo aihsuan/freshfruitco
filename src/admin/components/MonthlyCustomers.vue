@@ -12,6 +12,7 @@ import {
 } from '../../services/api'
 import { useToast } from '../useToast'
 import { money } from '../../utils/format'
+import { csvText, saveCsv, toCsv } from '../../utils/csv'
 import AppIcon from '../../components/AppIcon.vue'
 import BottomSheet from './BottomSheet.vue'
 
@@ -177,14 +178,6 @@ const md = (iso) => {
 }
 // 下載 CSV 對帳單（Excel 可直接開啟）：表頭資訊＋當月銷貨明細（每項商品一列）＋應收帳款。免開發票，不含稅額
 const ymd = (iso) => new Date(iso).toLocaleDateString('sv-SE').replaceAll('-', '/')
-function csvCell(v) {
-  let t = String(v ?? '')
-  // 客人輸入的文字開頭是 = + - @ 時，Excel 會當成公式，前面加 ' 避免
-  if (/^[=+\-@]/.test(t)) t = "'" + t
-  return /[",\n]/.test(t) ? `"${t.replaceAll('"', '""')}"` : t
-}
-// 電話等開頭是 0 的數字，Excel 會吃掉 0，用 ="..." 保留成文字
-const csvText = (v) => ({ raw: v ? `="${String(v).replaceAll('"', '')}"` : '' })
 // 一位客戶的對帳單內容（CSV 用）
 function statementRows(r) {
   const [y, m] = month.value.split('-').map(Number)
@@ -213,18 +206,6 @@ function statementRows(r) {
   if (r.prevDue) rows.push(['', '', '', '', '前期未結', r.prevDue])
   rows.push(['', '', '', '', '本期金額', r.periodTotal], ['', '', '', '', '本期已付', r.paid], ['', '', '', '', '應收帳款', r.unpaid])
   return rows
-}
-const toCsv = (rows) => rows.map((row) => row.map((v) => (v && typeof v === 'object' ? v.raw : csvCell(v))).join(',')).join('\r\n')
-function saveCsv(text, name) {
-  // 開頭加 BOM，Excel 才會用 UTF-8 正確顯示中文
-  const blob = new Blob(['\ufeff' + text], { type: 'text/csv;charset=utf-8' })
-  const a = document.createElement('a')
-  a.href = URL.createObjectURL(blob)
-  a.download = name
-  document.body.appendChild(a)
-  a.click()
-  a.remove()
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000)
 }
 const ymCodeOf = () => month.value.replace('-', '')
 function downloadCsv(r) {

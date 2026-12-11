@@ -9,6 +9,7 @@ import BottomSheet from './BottomSheet.vue'
 import QtyStepper from '../../components/QtyStepper.vue'
 import { useToast } from '../useToast'
 import { usePrint } from '../usePrint'
+import { needsShip, shipsToOther, slotLabel } from '../../utils/shipping'
 import { money } from '../../utils/format'
 import AppIcon from '../../components/AppIcon.vue'
 
@@ -209,6 +210,7 @@ async function advance() {
         <strong>
           {{ order.customer_name || order.unit }}
           <span v-if="store.scope === 'all' && store.communities.length > 1" class="comm">{{ store.communityName(order.community_id) || order.community }}</span>
+          <span v-if="needsShip(order)" class="comm ship">需宅配</span>
         </strong>
         <small v-if="meta === 'time'" class="num">
           {{ time(order.created_at) }}{{ place ? ` · ${place}` : '' }}
@@ -246,6 +248,11 @@ async function advance() {
             <div v-if="order.sub_community"><dt>社區</dt><dd>{{ order.sub_community }}<small class="muted-note">（{{ order.community }}）</small></dd></div>
             <div><dt>{{ order.sub_community ? '戶別' : '社區 / 戶別' }}</dt><dd>{{ order.sub_community ? '' : `${order.community} ` }}{{ order.unit }}</dd></div>
           </template>
+          <template v-if="shipsToOther(order)">
+            <div><dt>收件人</dt><dd>{{ order.recipient_name }}　<a class="num tel" :href="`tel:${order.recipient_phone}`">{{ order.recipient_phone }}</a></dd></div>
+            <div><dt>寄送地址</dt><dd>{{ fullAddress(order.recipient_city, order.recipient_district, order.recipient_address) }}</dd></div>
+          </template>
+          <div v-if="order.ship_slot"><dt>希望時段</dt><dd>{{ slotLabel(order.ship_slot) }}</dd></div>
           <div><dt>出貨日期</dt><dd class="num">{{ order.delivery_date }}</dd></div>
           <div>
             <dt>付款方式</dt>
@@ -281,8 +288,8 @@ async function advance() {
         <button type="button" class="btn soft print" :disabled="printing.busy" @click="printOne(slipOf(order), '出貨單')">
           <AppIcon name="printer" :size="16" /> {{ printing.busy ? '列印中…' : '列印出貨單' }}
         </button>
-        <!-- 一張訂單的簽收單（例如客人提前取貨）；整個地點的在出貨日曆印 -->
-        <button type="button" class="btn soft print" :disabled="printing.busy" @click="printOne(customerSignOf(order), '簽收單')">
+        <!-- 一張訂單的簽收單（例如客人提前取貨）；整個地點的在出貨日曆印。寄給其他收件人的不用簽收單 -->
+        <button v-if="!shipsToOther(order)" type="button" class="btn soft print" :disabled="printing.busy" @click="printOne(customerSignOf(order), '簽收單')">
           <AppIcon name="printer" :size="16" /> 列印簽收單
         </button>
         <div class="sub-actions">
@@ -416,6 +423,8 @@ async function advance() {
   flex: 1;
 }
 .comm {
+  display: inline-block;
+  white-space: nowrap;
   margin-left: 6px;
   padding: 1px 8px;
   border-radius: var(--radius-pill);
@@ -424,6 +433,11 @@ async function advance() {
   font-size: 0.72rem;
   font-weight: 500;
   vertical-align: 2px;
+}
+.comm.ship {
+  background: var(--primary);
+  color: #fff;
+  font-weight: 700;
 }
 .tel {
   color: var(--primary-ink);

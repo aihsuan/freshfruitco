@@ -3,6 +3,7 @@
 import { reactive } from 'vue'
 import { useAdminStore, customerKey } from '../stores/admin'
 import { fullAddress } from '../data/twDistricts'
+import { needsShip, shipsToOther, slotLabel } from '../utils/shipping'
 import { customerSignReceipt, deliverySignReceipt, pickReceipt, signReceipt, slipReceipt } from '../utils/receipt'
 import { getPrinter, missingChars, printReceipts } from '../lib/printer'
 import { isoDate } from '../data/demoDb'
@@ -17,7 +18,8 @@ function contactOf(o) {
     to: o[`${r}_name`],
     toPhone: o[`${r}_phone`],
     address: fullAddress(o[`${r}_city`], o[`${r}_district`], o[`${r}_address`]),
-    ...(o.has_recipient ? { buyer: o.buyer_name, buyerPhone: o.buyer_phone } : {}),
+    // 社區取貨／辦公室寄給別人時，訂購人印「社區 戶別 姓名」
+    ...(o.has_recipient ? { buyer: o.buyer_name || [o.sub_community || o.community, o.unit, o.customer_name].filter(Boolean).join(' '), buyerPhone: o.buyer_phone || '' } : {}),
   }
 }
 
@@ -55,17 +57,18 @@ export function usePrint() {
   const communityOf = (o) => store.communityName(o.community_id) || o.community
 
   // 送達地點：有子社區就看子社區，沒有就是整個社區；宅配每張訂單各自一個
+  // 社區訂單寄給其他收件人的不用簽收單（noSign），排在最後
   // 簽收單只算還沒出貨的（counted）；整個地點都出貨了就全部算，方便補印
   // 回傳 [{ key, place, delivery, orders, counted, qty }]
   function placesOf(orders) {
     const map = new Map()
     for (const o of orders) {
-      const delivery = !!o.buyer_name
+      const delivery = needsShip(o)
       const key = delivery ? `order|${o.id}` : `${o.community_id}|${o.sub_community || ''}`
-      if (!map.has(key)) map.set(key, { key, delivery, place: delivery ? `宅配 ${contactOf(o).to}` : o.sub_community || communityOf(o), orders: [] })
+      if (!map.has(key)) map.set(key, { key, delivery, noSign: shipsToOther(o), place: delivery ? `宅配 ${contactOf(o).to}` : o.sub_community || communityOf(o), orders: [] })
       map.get(key).orders.push(o)
     }
-    return [...map.values()].map((g) => {
+    return [...map.values()].sort((a, b) => a.noSign - b.noSign).map((g) => {
       const left = g.orders.filter(isOpen)
       const counted = left.length ? left : g.orders
       return { ...g, counted, qty: qtyOf(counted) }
@@ -100,14 +103,19 @@ export function usePrint() {
   // 一張訂單的出貨單
   function slipOf(o) {
     const same = store.orders.filter(
-      (x) => x.status !== 'cancelled' && x.delivery_date === o.delivery_date && customerKey(x) === customerKey(o),
+      (x) =>
+        x.status !== 'cancelled' &&
+        x.delivery_date === o.delivery_date &&
+        customerKey(x) === customerKey(o) &&
+        (x.id === o.id || (!shipsToOther(x) && !shipsToOther(o))), // 寄給別人的另外打包，不算在同一戶的張數
     )
-    const to = o.buyer_name
+    const to = needsShip(o)
       ? { place: '宅配', contact: contactOf(o) }
       : receiverOf(o)
     return slipReceipt({
       ...to,
       by: o.deliver_by,
+      slot: slotLabel(o.ship_slot),
       items: itemsOf(o),
       note: o.note,
       seq: same.length > 1 ? `第 ${same.findIndex((x) => x.id === o.id) + 1} 張，共 ${same.length} 張` : '',

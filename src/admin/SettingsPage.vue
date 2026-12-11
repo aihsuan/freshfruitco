@@ -34,6 +34,7 @@ const blank = () => ({
   date_mode: 'fixed',
   open_date_from: 1,
   open_date_to: 10,
+  allow_ship: false, // 社區取貨、辦公室：可寄給其他收件人
   shipping_fee: 200,
   free_zones: { 臺中市: ['大里區', '霧峰區', '烏日區', '太平區', '南屯區', '西屯區', '西區', '中區', '東區', '北區', '南區', '北屯區'] },
   share_image_url: '',
@@ -150,7 +151,7 @@ function validate() {
     if (!Number.isInteger(a) || !Number.isInteger(b) || a < 0 || b > 120 || b < a) errors.openRange = '請設定正確的天數範圍（例如 1～10 天）'
   }
   if (settings.show_intro && !settings.intro.trim()) errors.intro = '開啟簡介時請填寫社區介紹'
-  if (settings.order_form === 'delivery' && (!Number.isInteger(Number(settings.shipping_fee)) || Number(settings.shipping_fee) < 0))
+  if (shipOn.value && (String(settings.shipping_fee ?? '').trim() === '' || !Number.isInteger(Number(settings.shipping_fee)) || Number(settings.shipping_fee) < 0))
     errors.fee = '請輸入宅配費（整數，可以是 0）'
   const pm = settings.payment_methods
   if (settings.order_form === 'unit') {
@@ -194,6 +195,9 @@ async function save() {
     saving.value = false
   }
 }
+
+// 會用到運費的設定：宅配格式，或社區取貨／辦公室開放寄給其他收件人
+const shipOn = computed(() => settings.order_form === 'delivery' || settings.allow_ship)
 
 /* ---------- 免運地區（縣市＋區） ---------- */
 const zoneCity = ref('臺中市')
@@ -463,7 +467,15 @@ async function removeBanner(b) {
         </div>
       </template>
 
-      <template v-if="settings.order_form === 'delivery'">
+      <div v-if="settings.order_form !== 'delivery'" class="pause-row ship-row">
+        <span>
+          <strong>可寄給其他收件人</strong>
+          <small>打開後，結帳時客人可以改成宅配到別的地址。運費加進訂單，由訂購人照原本的方式付款。</small>
+        </span>
+        <button type="button" role="switch" class="switch" :aria-checked="settings.allow_ship" aria-label="可寄給其他收件人" @click="(settings.allow_ship = !settings.allow_ship), touch()" />
+      </div>
+
+      <template v-if="shipOn">
         <div class="field fee-field">
           <label for="s-fee">宅配費（免運地區以外）</label>
           <div class="fee-input">
@@ -771,6 +783,9 @@ async function removeBanner(b) {
 .pause-row.on {
   background: var(--warn-bg);
   border-color: transparent;
+}
+.ship-row {
+  margin: 14px 0 0;
 }
 .pause-row span {
   display: grid;

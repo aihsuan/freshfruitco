@@ -8,6 +8,7 @@ import AppIcon from '../components/AppIcon.vue'
 import OrderRow from './components/OrderRow.vue'
 import PrintSheet from './components/PrintSheet.vue'
 import { isOpen, usePrint } from './usePrint'
+import { needsShip, shipsToOther, slotLabel } from '../utils/shipping'
 
 const store = useAdminStore()
 const { toast } = useToast()
@@ -113,11 +114,12 @@ async function copyList() {
     '【客戶明細】',
     ...openOrders.value.map((o) => {
       const items = o.items.map((i) => `${i.name}×${i.qty}`).join('、')
-      if (o.buyer_name) {
+      if (needsShip(o)) {
         const r = o.has_recipient
           ? `${o.recipient_name} ${o.recipient_phone} ${fullAddress(o.recipient_city, o.recipient_district, o.recipient_address)}`
           : `${o.buyer_name} ${o.buyer_phone} ${fullAddress(o.buyer_city, o.buyer_district, o.buyer_address)}`
-        return `${r}：${items}${o.note ? `（備註：${o.note}）` : ''}`
+        const tail = `${o.ship_slot ? `（希望${slotLabel(o.ship_slot)}送達）` : ''}${shipsToOther(o) ? `（訂購 ${[o.sub_community, o.unit, o.customer_name].filter(Boolean).join(' ')}）` : ''}`
+        return `【宅配】${r}${tail}：${items}${o.note ? `（備註：${o.note}）` : ''}`
       }
       const who = o.unit
         ? `${o.sub_community ? o.sub_community + ' ' : ''}${o.unit}${o.customer_name ? ' ' + o.customer_name : ''}`

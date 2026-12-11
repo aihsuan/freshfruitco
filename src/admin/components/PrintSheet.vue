@@ -4,6 +4,7 @@
 import { computed, ref, watch } from 'vue'
 import { isOpen, usePrint } from '../usePrint'
 import { missingChars } from '../../lib/printer'
+import { needsShip } from '../../utils/shipping'
 import BottomSheet from './BottomSheet.vue'
 
 const props = defineProps({
@@ -21,6 +22,7 @@ const pick = ref(true)
 const chosen = ref(new Set()) // 出貨單：訂單 id
 const signs = ref(new Set()) // 簽收單：地點 key
 const places = computed(() => placesOf(props.orders))
+const signPlaces = computed(() => places.value.filter((g) => !g.noSign)) // 寄給其他收件人的不用簽收單
 const result = ref(null) // { ok, text }
 watch(
   () => props.open,
@@ -31,14 +33,14 @@ watch(
     const any = props.orders.some(isOpen)
     pick.value = props.mode === 'all' && any
     chosen.value = new Set(props.mode === 'signs' ? [] : props.orders.filter((o) => !any || isOpen(o)).map((o) => o.id))
-    signs.value = new Set(props.mode === 'slips' ? [] : places.value.filter((g) => !any || g.orders.some(isOpen)).map((g) => g.key))
+    signs.value = new Set(props.mode === 'slips' ? [] : signPlaces.value.filter((g) => !any || g.orders.some(isOpen)).map((g) => g.key))
     result.value = null
   },
 )
 const all = computed(() => chosen.value.size === props.orders.length)
 const toggleAll = () => (chosen.value = new Set(all.value ? [] : props.orders.map((o) => o.id)))
-const allSigns = computed(() => signs.value.size === places.value.length)
-const toggleAllSigns = () => (signs.value = new Set(allSigns.value ? [] : places.value.map((g) => g.key)))
+const allSigns = computed(() => signs.value.size === signPlaces.value.length)
+const toggleAllSigns = () => (signs.value = new Set(allSigns.value ? [] : signPlaces.value.map((g) => g.key)))
 function toggled(set, id) {
   const s = new Set(set)
   if (!s.delete(id)) s.add(id)
@@ -52,7 +54,7 @@ function signNote(g) {
   return gone === g.orders.length ? '・已出貨' : `（另 ${gone} 筆已出貨，不列入）`
 }
 const name = (o) =>
-  o.buyer_name
+  needsShip(o)
     ? `宅配 ${o.has_recipient ? o.recipient_name : o.buyer_name}`
     : [o.sub_community || o.community, o.unit, o.customer_name].filter(Boolean).join(' ')
 const queue = computed(() => [
@@ -90,10 +92,10 @@ async function start() {
         <span><strong>抓貨清單</strong><small class="num">{{ demand.length ? `${demand.length} 樣商品，共 1 張` : '已全部出貨，不用抓貨' }}</small></span>
       </label>
       <div class="head">
-        <strong>簽收單 <small class="num">已選 {{ signs.size }} / {{ places.length }}</small></strong>
+        <strong>簽收單 <small class="num">已選 {{ signs.size }} / {{ signPlaces.length }}</small></strong>
         <button type="button" class="all" @click="toggleAllSigns">{{ allSigns ? '全部取消' : '全選' }}</button>
       </div>
-      <label v-for="g in places" :key="g.key" class="opt">
+      <label v-for="g in signPlaces" :key="g.key" class="opt">
         <input type="checkbox" :checked="signs.has(g.key)" @change="signs = toggled(signs, g.key)" />
         <span>{{ g.place }}<small class="num">{{ g.delivery ? g.orders[0].id : `${g.counted.length} 筆` }}・{{ g.qty }} 件{{ signNote(g) }}</small></span>
       </label>

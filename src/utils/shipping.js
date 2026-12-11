@@ -9,9 +9,19 @@ export function inFreeZone(zones, city, district) {
   return Object.entries(zones || {}).some(([c, list]) => norm(c) === norm(city) && (list || []).includes(district))
 }
 
-// 運費：免運地區 0，其他收社區設定的宅配費；地址還沒選完時回傳 null
+// 這筆訂單要宅配寄出：宅配格式，或社區取貨／辦公室寄給其他收件人
+export const needsShip = (o) => !!(o?.buyer_name || o?.has_recipient)
+// 社區取貨／辦公室寄給其他收件人：訂購人仍是戶別（或辦公室訂購人），運費算在他的訂單
+export const shipsToOther = (o) => !!o?.has_recipient && !o?.buyer_name
+// 希望送達時段
+export const SHIP_SLOTS = [
+  { id: 'am', label: '上午' },
+  { id: 'pm', label: '下午' },
+]
+export const slotLabel = (id) => SHIP_SLOTS.find((s) => s.id === id)?.label || ''
+
+// 運費（要宅配的訂單才算）：免運地區 0，其他收社區設定的宅配費；地址還沒選完時回傳 null
 export function shippingFee(community, city, district) {
-  if (community?.order_form !== 'delivery') return 0
   if (!city || !district) return null
   return inFreeZone(community.free_zones, city, district) ? 0 : Number(community.shipping_fee || 0)
 }

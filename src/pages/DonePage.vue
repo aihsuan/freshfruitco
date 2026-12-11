@@ -5,6 +5,7 @@ import { money } from '../utils/format'
 import AppIcon from '../components/AppIcon.vue'
 import { paymentLabel } from '../utils/payments'
 import { fullAddress } from '../data/twDistricts'
+import { needsShip, shipsToOther, slotLabel } from '../utils/shipping'
 import { loadLastOrder, saveLastOrder, loadPendingPay, clearPendingPay } from '../utils/lastOrder'
 import { confirmLinePay, cancelPendingPayment } from '../services/api'
 import { useCartStore } from '../stores/cart'
@@ -42,7 +43,7 @@ onMounted(async () => {
       const local = pending && pending.id === oid ? (({ payment_token, ...o }) => o)(pending) : null
       const fromServer = r.order
       order.value = fromServer
-        ? { ...fromServer, date_label: local?.date_label || dateLabel(fromServer.delivery_date) }
+        ? { ...local, ...fromServer, date_label: local?.date_label || dateLabel(fromServer.delivery_date) }
         : local
           ? { ...local, payment_status: 'paid' }
           : null
@@ -76,7 +77,7 @@ const heading = computed(
 const lead = computed(() => {
   if (state.value === 'confirming') return '正在向 LINE Pay 確認，請不要關閉頁面'
   if (notPlaced.value) return '購物車的商品都還在，可以再試一次或改用其他付款方式。'
-  return '謝謝你的訂購，我們會在出貨日送到社區。'
+  return needsShip(order.value) ? '謝謝你的訂購，我們會在出貨日寄出。' : '謝謝你的訂購，我們會在出貨日送到社區。'
 })
 </script>
 
@@ -110,6 +111,11 @@ const lead = computed(() => {
             <div><dt>社區 / 戶別</dt><dd>{{ order.sub_community || order.community }} {{ order.unit }}</dd></div>
             <div v-if="order.customer_name"><dt>訂購人</dt><dd>{{ order.customer_name }}</dd></div>
           </template>
+          <template v-if="shipsToOther(order)">
+            <div><dt>收件人</dt><dd>{{ order.recipient_name }}　<span class="num">{{ order.recipient_phone }}</span></dd></div>
+            <div><dt>寄送地址</dt><dd>{{ fullAddress(order.recipient_city, order.recipient_district, order.recipient_address) }}</dd></div>
+          </template>
+          <div v-if="order.ship_slot"><dt>希望時段</dt><dd>{{ slotLabel(order.ship_slot) }}</dd></div>
           <div><dt>出貨日期</dt><dd class="num">{{ order.date_label || order.delivery_date }}</dd></div>
           <div><dt>付款方式</dt><dd>{{ paymentLabel(order) }}</dd></div>
           <div>
@@ -124,7 +130,7 @@ const lead = computed(() => {
             <span class="num">{{ money(i.price * i.qty) }}</span>
           </li>
         </ul>
-        <p v-if="order.shipping_fee != null && order.buyer_name" class="fee-line num">
+        <p v-if="order.shipping_fee != null && needsShip(order)" class="fee-line num">
           <span>運費</span><span>{{ order.shipping_fee ? money(order.shipping_fee) : '免運' }}</span>
         </p>
         <p v-if="order.note" class="note-line"><span>備註</span><span>{{ order.note }}</span></p>
