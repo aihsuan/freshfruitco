@@ -68,34 +68,48 @@ const contactLines = ({ to, toPhone, address, buyer, buyerPhone }) => [
   ...(buyer ? [{ text: DASH }, ...strong('訂購人'), ...normal(`${buyer} ${buyerPhone}`)] : []),
 ]
 
-// 蓋章處：留空白行（一行約 4mm）
-const stampLines = (blank) => [
+// 蓋章（簽名）處：留空白行（一行約 4mm）；signed＝已出貨的日期，沒有就留空手寫
+const stampLines = (blank, signed, title = '簽收蓋章') => [
   rule,
-  ...strong('簽收蓋章'),
+  ...strong(title),
   ...Array.from({ length: blank }, () => ({ text: '' })),
   rule,
-  { text: '簽收時間：   月   日   ：' },
+  { text: signed ? `簽收日期：${signed}` : '簽收時間：   月   日   ：' },
 ]
 
-// 簽收單：一個地點一張，給櫃檯或管理室蓋章。{ place, date, orders, qty }
-export const signReceipt = ({ place, date, orders, qty }) => [
+// 簽收單：一個地點一張，給櫃檯或管理室蓋章。{ place, date, orders, qty, signed }
+export const signReceipt = ({ place, date, orders, qty, signed }) => [
   ...strong('簽收單'),
   ...large(place),
   ...normal(`${date}出貨`),
   rule,
   { text: pad('訂單', `${orders} 筆`) },
   { text: pad('共', `${qty} 件`, LINE_W / 2), bold: true, w: 2, h: 2 },
-  ...stampLines(5),
+  ...stampLines(5, signed),
 ]
 
-// 宅配簽收單：一張訂單一張。{ contact, qty, date, id }
-export const deliverySignReceipt = ({ contact, qty, date, id }) => [
+// 宅配簽收單：一張訂單一張。{ contact, qty, date, id, signed }
+export const deliverySignReceipt = ({ contact, qty, date, id, signed }) => [
   ...strong('宅配簽收單'),
   ...contactLines(contact),
   rule,
   { text: pad('共', `${qty} 件`, LINE_W / 2), bold: true, w: 2, h: 2 },
   { text: `${date} 出貨 ${id}` },
-  ...stampLines(4),
+  ...stampLines(4, signed),
+]
+
+// 客戶簽收單：一張訂單一張，客人本人點收簽名（例如提前取貨）。{ place, to, name, items, date, id, signed }
+export const customerSignReceipt = ({ place, to, name, items, date, id, signed }) => [
+  ...strong('客戶簽收單'),
+  ...normal(place),
+  ...large(to),
+  ...normal(name),
+  rule,
+  ...itemLines(items),
+  rule,
+  { text: pad('共', `${items.reduce((n, i) => n + i.qty, 0)} 件`, LINE_W / 2), bold: true, w: 2, h: 2 },
+  { text: `原訂 ${date} 出貨 ${id}` },
+  ...stampLines(4, signed, '客戶簽名'),
 ]
 
 // 出貨單：{ place, to, name, contact, by, items, note, seq, date, id }；不印價格與收款方式

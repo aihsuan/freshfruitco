@@ -7,7 +7,7 @@ import { useToast } from './useToast'
 import AppIcon from '../components/AppIcon.vue'
 import OrderRow from './components/OrderRow.vue'
 import PrintSheet from './components/PrintSheet.vue'
-import { usePrint } from './usePrint'
+import { isOpen, usePrint } from './usePrint'
 
 const store = useAdminStore()
 const { toast } = useToast()
@@ -73,12 +73,14 @@ const dayOrders = computed(() =>
       `${a.sub_community || ''} ${a.unit || a.customer_name || ''}`.localeCompare(`${b.sub_community || ''} ${b.unit || b.customer_name || ''}`, 'zh-Hant'),
     ),
 )
+// 備貨只算還沒出貨的（例如客人提前取走的就不再抓）
+const openOrders = computed(() => dayOrders.value.filter(isOpen))
+const goneOrders = computed(() => dayOrders.value.filter((o) => !isOpen(o)))
 // 抓貨用：商品＋規格＋數量。訂單沒有存規格，用商品目前的規格（商品已刪除就留空）
 const demand = computed(() => {
   const specs = new Map(store.products.map((p) => [p.id, p.spec]))
-  return productTotals(dayOrders.value).map((r) => ({ ...r, spec: specs.get(r.product_id) || '' }))
+  return productTotals(openOrders.value).map((r) => ({ ...r, spec: specs.get(r.product_id) || '' }))
 })
-const shipped = computed(() => dayOrders.value.filter((o) => o.status === 'shipped').length)
 const selLabel = computed(() => {
   if (!selected.value) return ''
   const [, m, d] = selected.value.split('-')
@@ -96,12 +98,13 @@ function openPrint(mode) {
 
 // 備貨清單：複製成純文字，方便貼到 LINE 或傳給倉庫
 async function copyList() {
+  if (!openOrders.value.length) return toast('這天已全部出貨，沒有要備貨的商品')
   const lines = [
-    `【${selLabel.value} 備貨清單】共 ${dayOrders.value.length} 筆、${sumQty(dayOrders.value)} 件`,
+    `【${selLabel.value} 備貨清單】共 ${openOrders.value.length} 筆、${sumQty(openOrders.value)} 件`,
     ...demand.value.map((r) => `・${r.name}${r.spec ? `（${r.spec}）` : ''} × ${r.qty}`),
     '',
     '【客戶明細】',
-    ...dayOrders.value.map((o) => {
+    ...openOrders.value.map((o) => {
       const items = o.items.map((i) => `${i.name}×${i.qty}`).join('、')
       if (o.buyer_name) {
         const r = o.has_recipient
@@ -188,11 +191,14 @@ async function copyList() {
 
       <div class="overview-head">
         <h2 class="section">當日商品需求統計</h2>
-        <button type="button" class="btn soft" :disabled="printing.busy" aria-label="列印抓貨清單" @click="printOne(pickOf(selected, dayOrders, demand), '抓貨清單')">
+        <button type="button" class="btn soft" :disabled="printing.busy || !demand.length" aria-label="列印抓貨清單" @click="printOne(pickOf(selected, openOrders, demand), '抓貨清單')">
           <AppIcon name="printer" :size="16" /> 抓貨清單
         </button>
       </div>
-      <table class="panel table">
+      <p v-if="goneOrders.length" class="hint gone num">
+        {{ openOrders.length ? `已出貨 ${goneOrders.length} 筆、${sumQty(goneOrders)} 件，未列入` : '這天已全部出貨' }}
+      </p>
+      <table v-if="demand.length" class="panel table">
         <thead>
           <tr><th scope="col">商品</th><th scope="col">規格</th><th scope="col" class="r">數量</th></tr>
         </thead>
@@ -206,7 +212,7 @@ async function copyList() {
       </table>
 
       <div class="overview-head">
-        <h2 class="section">對應客戶清單 <small class="progress num">已出貨 {{ shipped }} / {{ dayOrders.length }}</small></h2>
+        <h2 class="section">對應客戶清單 <small class="progress num">已出貨 {{ goneOrders.length }} / {{ dayOrders.length }}</small></h2>
         <div class="btns">
           <button type="button" class="btn soft" aria-label="列印簽收單" @click="openPrint('signs')"><AppIcon name="printer" :size="16" /> 簽收單</button>
           <button type="button" class="btn soft" aria-label="列印出貨單" @click="openPrint('slips')"><AppIcon name="printer" :size="16" /> 出貨單</button>

@@ -95,11 +95,15 @@ export const useAdminStore = defineStore('admin', () => {
   // 回傳 { addedMonthly }：月結訂單確認時，客戶若還不在月結名單就自動加入
   async function setStatus(order, status) {
     const prev = order.status
+    const prevAt = order.shipped_at
     order.status = status
+    // 資料庫會自己記時間；這裡先同步，簽收單馬上就能帶入日期
+    if (status !== prev) order.shipped_at = status === 'shipped' ? new Date().toISOString() : null
     try {
       await updateOrderStatus(order.id, status)
     } catch (e) {
       order.status = prev
+      order.shipped_at = prevAt
       throw e
     }
     let addedMonthly = false

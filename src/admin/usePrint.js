@@ -3,8 +3,9 @@
 import { reactive } from 'vue'
 import { useAdminStore, customerKey } from '../stores/admin'
 import { fullAddress } from '../data/twDistricts'
-import { deliverySignReceipt, pickReceipt, signReceipt, slipReceipt } from '../utils/receipt'
+import { customerSignReceipt, deliverySignReceipt, pickReceipt, signReceipt, slipReceipt } from '../utils/receipt'
 import { getPrinter, missingChars, printReceipts } from '../lib/printer'
+import { isoDate } from '../data/demoDb'
 import { useToast } from './useToast'
 
 const qtyOf = (orders) => orders.reduce((n, o) => n + o.items.reduce((m, i) => m + i.qty, 0), 0)
@@ -31,6 +32,13 @@ const md = (iso) => {
 }
 const mdw = (iso) => `${md(iso)}（${'日一二三四五六'[new Date(`${iso}T00:00`).getDay()]}）`
 
+export const isOpen = (o) => o.status !== 'shipped'
+// 標記已出貨的日期，帶入簽收單；還有沒出貨的就不帶（留空手寫）
+function signedOf(orders) {
+  if (orders.some((o) => isOpen(o) || !o.shipped_at)) return ''
+  return mdw(isoDate(new Date(Math.max(...orders.map((o) => +new Date(o.shipped_at))))))
+}
+
 export function usePrint() {
   const store = useAdminStore()
   const { toast } = useToast()
@@ -47,7 +55,8 @@ export function usePrint() {
   const communityOf = (o) => store.communityName(o.community_id) || o.community
 
   // 送達地點：有子社區就看子社區，沒有就是整個社區；宅配每張訂單各自一個
-  // 回傳 [{ key, place, delivery, orders, qty }]
+  // 簽收單只算還沒出貨的（counted）；整個地點都出貨了就全部算，方便補印
+  // 回傳 [{ key, place, delivery, orders, counted, qty }]
   function placesOf(orders) {
     const map = new Map()
     for (const o of orders) {
@@ -56,32 +65,50 @@ export function usePrint() {
       if (!map.has(key)) map.set(key, { key, delivery, place: delivery ? `宅配 ${contactOf(o).to}` : o.sub_community || communityOf(o), orders: [] })
       map.get(key).orders.push(o)
     }
-    return [...map.values()].map((g) => ({ ...g, qty: qtyOf(g.orders) }))
+    return [...map.values()].map((g) => {
+      const left = g.orders.filter(isOpen)
+      const counted = left.length ? left : g.orders
+      return { ...g, counted, qty: qtyOf(counted) }
+    })
   }
 
   // 一個地點的簽收單
   function signOf(g) {
     const [o] = g.orders
+    const signed = signedOf(g.counted)
     return g.delivery
-      ? deliverySignReceipt({ contact: contactOf(o), qty: g.qty, date: md(o.delivery_date), id: o.id })
-      : signReceipt({ place: g.place, date: mdw(o.delivery_date), orders: g.orders.length, qty: g.qty })
+      ? deliverySignReceipt({ contact: contactOf(o), qty: g.qty, date: md(o.delivery_date), id: o.id, signed })
+      : signReceipt({ place: g.place, date: mdw(o.delivery_date), orders: g.counted.length, qty: g.qty, signed })
   }
+
+  const itemsOf = (o) => {
+    const specs = new Map(store.products.map((p) => [p.id, p.spec]))
+    return o.items.map((i) => ({ name: i.name, qty: i.qty, spec: specs.get(i.product_id) || '' }))
+  }
+  // 社區／辦公室訂單的收件對象：有戶別就以戶別為主
+  const receiverOf = (o) =>
+    o.unit
+      ? { place: o.sub_community || communityOf(o), to: o.unit, name: o.customer_name }
+      : { place: communityOf(o), to: o.customer_name }
+
+  // 單一訂單的簽收單：宅配用宅配格式，其他給客人本人簽名
+  const customerSignOf = (o) =>
+    o.buyer_name
+      ? signOf(placesOf([o])[0])
+      : customerSignReceipt({ ...receiverOf(o), items: itemsOf(o), date: md(o.delivery_date), id: o.id, signed: signedOf([o]) })
 
   // 一張訂單的出貨單
   function slipOf(o) {
-    const specs = new Map(store.products.map((p) => [p.id, p.spec]))
     const same = store.orders.filter(
       (x) => x.status !== 'cancelled' && x.delivery_date === o.delivery_date && customerKey(x) === customerKey(o),
     )
     const to = o.buyer_name
       ? { place: '宅配', contact: contactOf(o) }
-      : o.unit
-        ? { place: o.sub_community || communityOf(o), to: o.unit, name: o.customer_name }
-        : { place: communityOf(o), to: o.customer_name }
+      : receiverOf(o)
     return slipReceipt({
       ...to,
       by: o.deliver_by,
-      items: o.items.map((i) => ({ name: i.name, qty: i.qty, spec: specs.get(i.product_id) || '' })),
+      items: itemsOf(o),
       note: o.note,
       seq: same.length > 1 ? `第 ${same.findIndex((x) => x.id === o.id) + 1} 張，共 ${same.length} 張` : '',
       date: md(o.delivery_date),
@@ -111,5 +138,5 @@ export function usePrint() {
     toast(error || `已列印${label}${miss.length ? `，「${miss.join('')}」印不出來，請手寫補上` : ''}`)
   }
 
-  return { state, pickOf, placesOf, signOf, slipOf, run, printOne }
+  return { state, pickOf, placesOf, signOf, customerSignOf, slipOf, run, printOne }
 }

@@ -2,7 +2,7 @@
 // 列印當日單據：勾選抓貨清單、簽收單與出貨單，依序送到出單機
 // 同一個地點先印簽收單、再印該地點的出貨單，撕下來就是一疊
 import { computed, ref, watch } from 'vue'
-import { usePrint } from '../usePrint'
+import { isOpen, usePrint } from '../usePrint'
 import { missingChars } from '../../lib/printer'
 import BottomSheet from './BottomSheet.vue'
 
@@ -11,7 +11,7 @@ const props = defineProps({
   date: { type: String, required: true }, // YYYY-MM-DD
   label: { type: String, required: true }, // 標題上的日期
   orders: { type: Array, required: true },
-  demand: { type: Array, required: true },
+  demand: { type: Array, required: true }, // 只含還沒出貨的
   mode: { type: String, default: 'all' }, // 開啟時先勾選：all 全部｜slips 只有出貨單｜signs 只有簽收單
 })
 const emit = defineEmits(['close'])
@@ -28,11 +28,10 @@ watch(
     // 列印到一半關掉再打開時，保留進度與勾選
     if (!v || state.busy) return
     // 預設只勾還沒出貨的；整天都出貨了就全勾（補印用）
-    const open = (o) => o.status !== 'shipped'
-    const any = props.orders.some(open)
-    pick.value = props.mode === 'all'
-    chosen.value = new Set(props.mode === 'signs' ? [] : props.orders.filter((o) => !any || open(o)).map((o) => o.id))
-    signs.value = new Set(props.mode === 'slips' ? [] : places.value.filter((g) => !any || g.orders.some(open)).map((g) => g.key))
+    const any = props.orders.some(isOpen)
+    pick.value = props.mode === 'all' && any
+    chosen.value = new Set(props.mode === 'signs' ? [] : props.orders.filter((o) => !any || isOpen(o)).map((o) => o.id))
+    signs.value = new Set(props.mode === 'slips' ? [] : places.value.filter((g) => !any || g.orders.some(isOpen)).map((g) => g.key))
     result.value = null
   },
 )
@@ -46,12 +45,18 @@ function toggled(set, id) {
   return s
 }
 
+// 已出貨的沒有算進簽收單時註明
+function signNote(g) {
+  const gone = g.orders.filter((o) => !isOpen(o)).length
+  if (!gone) return ''
+  return gone === g.orders.length ? '・已出貨' : `（另 ${gone} 筆已出貨，不列入）`
+}
 const name = (o) =>
   o.buyer_name
     ? `宅配 ${o.has_recipient ? o.recipient_name : o.buyer_name}`
     : [o.sub_community || o.community, o.unit, o.customer_name].filter(Boolean).join(' ')
 const queue = computed(() => [
-  ...(pick.value ? [{ pick: true, receipt: pickOf(props.date, props.orders, props.demand) }] : []),
+  ...(pick.value ? [{ pick: true, receipt: pickOf(props.date, props.orders.filter(isOpen), props.demand) }] : []),
   ...places.value.flatMap((g) => [
     ...(signs.value.has(g.key) ? [{ sign: g.key, receipt: signOf(g) }] : []),
     ...g.orders.filter((o) => chosen.value.has(o.id)).map((o) => ({ id: o.id, receipt: slipOf(o) })),
@@ -81,8 +86,8 @@ async function start() {
   <BottomSheet :open="open" :title="`列印 ${label} 單據`" @close="emit('close')">
     <fieldset class="lists" :disabled="state.busy">
       <label class="opt first">
-        <input v-model="pick" type="checkbox" />
-        <span><strong>抓貨清單</strong><small class="num">{{ demand.length }} 樣商品，共 1 張</small></span>
+        <input v-model="pick" type="checkbox" :disabled="!demand.length" />
+        <span><strong>抓貨清單</strong><small class="num">{{ demand.length ? `${demand.length} 樣商品，共 1 張` : '已全部出貨，不用抓貨' }}</small></span>
       </label>
       <div class="head">
         <strong>簽收單 <small class="num">已選 {{ signs.size }} / {{ places.length }}</small></strong>
@@ -90,7 +95,7 @@ async function start() {
       </div>
       <label v-for="g in places" :key="g.key" class="opt">
         <input type="checkbox" :checked="signs.has(g.key)" @change="signs = toggled(signs, g.key)" />
-        <span>{{ g.place }}<small class="num">{{ g.delivery ? g.orders[0].id : `${g.orders.length} 筆` }}・{{ g.qty }} 件</small></span>
+        <span>{{ g.place }}<small class="num">{{ g.delivery ? g.orders[0].id : `${g.counted.length} 筆` }}・{{ g.qty }} 件{{ signNote(g) }}</small></span>
       </label>
       <div class="head">
         <strong>出貨單 <small class="num">已選 {{ chosen.size }} / {{ orders.length }}</small></strong>
