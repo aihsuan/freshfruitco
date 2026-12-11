@@ -57,7 +57,7 @@ const samples = () => {
       { text: '放大 A8-2', bold: true, w: 2, h: 2 },
       { text: '3倍A8', bold: true, w: 3, h: 3 },
     ],
-    pickReceipt({ date: '12/12（六）', scope: '測試社區', orders: 3, items }),
+    pickReceipt({ date: '12/12（六）', scope: '測試社區', orders: 3, items: items.map((i) => ({ ...i, prices: [{ price: 320, qty: i.qty }] })) }),
     slipReceipt({
       place: '陸府原森',
       to: 'A8-2',

@@ -28,7 +28,7 @@ export function wrap(text, width) {
 
 const pad = (left, right, width = LINE_W) => left + ' '.repeat(Math.max(1, width - textWidth(left) - textWidth(right))) + right
 
-// 商品列：名稱在左、數量靠右，名稱太長往下折；規格在下一行
+// 商品列：名稱在左、數量靠右，名稱太長往下折；規格在下一行，抓貨清單再加單價（有兩種以上就各列數量）
 function itemLines(items, lead = '') {
   const indent = ' '.repeat(textWidth(lead))
   const nameW = LINE_W - textWidth(lead) - 5
@@ -39,11 +39,15 @@ function itemLines(items, lead = '') {
       { text: pad(lead + first, `x${i.qty}`), bold: true },
       ...more.map((t) => ({ text: indent + t, bold: true })),
       ...wrap(i.spec, LINE_W - textWidth(lead)).map((t) => ({ text: indent + t })),
+      ...(i.prices || []).map(({ price, qty }, _, all) => {
+        const text = `${indent}單價 $${price.toLocaleString('en-US')}`
+        return { text: all.length > 1 ? pad(text, `${qty} 件`) : text, bold: true }
+      }),
     ]
   })
 }
 
-// 抓貨清單：{ date, scope, orders, items: [{ name, spec, qty }] }
+// 抓貨清單：{ date, scope, orders, items: [{ name, spec, qty, prices: [{ price, qty }] }] }
 export function pickReceipt({ date, scope, orders, items }) {
   return [
     { text: '抓貨清單', bold: true, w: 2, h: 2 },

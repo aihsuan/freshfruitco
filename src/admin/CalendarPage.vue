@@ -76,10 +76,17 @@ const dayOrders = computed(() =>
 // 備貨只算還沒出貨的（例如客人提前取走的就不再抓）
 const openOrders = computed(() => dayOrders.value.filter(isOpen))
 const goneOrders = computed(() => dayOrders.value.filter((o) => !isOpen(o)))
+// 下單時的單價（水果秤重要抓在單價左右）；各社區價格不同時分開列：[{ price, qty }]
+function pricesOf(id) {
+  const m = new Map()
+  for (const o of openOrders.value)
+    for (const i of o.items) if (i.product_id === id) m.set(i.price, (m.get(i.price) || 0) + i.qty)
+  return [...m].map(([price, qty]) => ({ price, qty })).sort((a, b) => a.price - b.price)
+}
 // 抓貨用：商品＋規格＋數量。訂單沒有存規格，用商品目前的規格（商品已刪除就留空）
 const demand = computed(() => {
   const specs = new Map(store.products.map((p) => [p.id, p.spec]))
-  return productTotals(openOrders.value).map((r) => ({ ...r, spec: specs.get(r.product_id) || '' }))
+  return productTotals(openOrders.value).map((r) => ({ ...r, spec: specs.get(r.product_id) || '', prices: pricesOf(r.product_id) }))
 })
 const selLabel = computed(() => {
   if (!selected.value) return ''
