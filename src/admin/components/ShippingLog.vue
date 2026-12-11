@@ -114,13 +114,13 @@ function download() {
           <span class="num id">{{ x.o.id }}</span>
           <span class="chip" :class="STATUS[x.o.status].tone">{{ STATUS[x.o.status].label }}{{ x.o.status === 'shipped' && x.o.shipped_at ? ` ${md(x.o.shipped_at)}` : '' }}</span>
         </p>
+        <p v-if="x.from" class="from"><span class="tagx">寄</span>{{ x.from }}　<a class="num tel" :href="`tel:${x.fromPhone}`">{{ x.fromPhone }}</a></p>
         <p class="to">
-          <strong>{{ x.to }}</strong>　<a class="num tel" :href="`tel:${x.phone}`">{{ x.phone }}</a>
+          <span class="tagx">收</span><strong>{{ x.to }}</strong>　<a class="num tel" :href="`tel:${x.phone}`">{{ x.phone }}</a>
           <span v-if="x.o.ship_slot" class="slot">希望{{ slotLabel(x.o.ship_slot) }}送達</span>
         </p>
         <p>{{ x.address }}</p>
         <p class="sub">{{ x.items }}</p>
-        <p v-if="x.from" class="sub">寄件：{{ x.from }} <span class="num">{{ x.fromPhone }}</span></p>
         <p class="sub foot">
           <span>訂購：{{ x.by }}</span>
           <span class="num">運費 {{ x.o.shipping_fee ? money(x.o.shipping_fee) : '免運' }}</span>
@@ -193,6 +193,18 @@ function download() {
   flex: 1;
   color: var(--muted);
   font-size: 0.88rem;
+}
+.tagx {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  margin-right: 8px;
+  border-radius: 6px;
+  background: var(--sand-1);
+  color: var(--ink-soft);
+  font-size: 0.78rem;
+  font-weight: 700;
 }
 .to strong {
   font-size: 1.08rem;

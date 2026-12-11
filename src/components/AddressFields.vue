@@ -17,12 +17,12 @@ const districts = computed(() => TW_DISTRICTS[props.form[`${props.who}_city`]] |
   <template v-if="who === 'recipient'">
     <div class="field">
       <label for="f-recipient-name" class="label">收件人姓名</label>
-      <input id="f-recipient-name" v-model="form.recipient_name" class="input" :class="{ invalid: errors.recipient_name }" placeholder="請輸入收件人姓名" maxlength="40" :aria-invalid="!!errors.recipient_name" aria-describedby="e-recipient-name" />
+      <input id="f-recipient-name" v-model="form.recipient_name" class="input" :class="{ invalid: errors.recipient_name }" placeholder="請輸入收件人姓名" autocomplete="off" maxlength="40" :aria-invalid="!!errors.recipient_name" aria-describedby="e-recipient-name" />
       <p id="e-recipient-name" class="error" role="alert">{{ errors.recipient_name }}</p>
     </div>
     <div class="field">
       <label for="f-recipient-phone" class="label">收件人電話</label>
-      <input id="f-recipient-phone" v-model="form.recipient_phone" class="input num" :class="{ invalid: errors.recipient_phone }" type="tel" inputmode="tel" placeholder="手機或市話" maxlength="20" :aria-invalid="!!errors.recipient_phone" aria-describedby="e-recipient-phone" />
+      <input id="f-recipient-phone" v-model="form.recipient_phone" class="input num" :class="{ invalid: errors.recipient_phone }" type="tel" inputmode="tel" placeholder="手機或市話" autocomplete="off" maxlength="20" :aria-invalid="!!errors.recipient_phone" aria-describedby="e-recipient-phone" />
       <p id="e-recipient-phone" class="error" role="alert">{{ errors.recipient_phone }}</p>
     </div>
   </template>
@@ -48,7 +48,7 @@ const districts = computed(() => TW_DISTRICTS[props.form[`${props.who}_city`]] |
     </div>
     <p v-if="zipOf(form[`${who}_city`], form[`${who}_district`])" class="zip num">郵遞區號 {{ zipOf(form[`${who}_city`], form[`${who}_district`]) }}</p>
     <label :for="`f-${who}-address`" class="sr-only">詳細地址</label>
-    <input :id="`f-${who}-address`" v-model="form[`${who}_address`]" class="input addr-detail" :class="{ invalid: errors[`${who}_address`] && !form[`${who}_address`].trim() }" placeholder="路名、巷弄、門牌、樓層" maxlength="120" />
+    <input :id="`f-${who}-address`" v-model="form[`${who}_address`]" class="input addr-detail" :class="{ invalid: errors[`${who}_address`] && !form[`${who}_address`].trim() }" placeholder="路名、巷弄、門牌、樓層" autocomplete="off" maxlength="120" />
     <p :id="`e-${who}-address`" class="error" role="alert">{{ errors[`${who}_address`] }}</p>
   </fieldset>
 </template>

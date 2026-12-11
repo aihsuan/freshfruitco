@@ -111,12 +111,6 @@ const lead = computed(() => {
             <div><dt>社區 / 戶別</dt><dd>{{ order.sub_community || order.community }} {{ order.unit }}</dd></div>
             <div v-if="order.customer_name"><dt>訂購人</dt><dd>{{ order.customer_name }}</dd></div>
           </template>
-          <template v-if="shipsToOther(order)">
-            <div v-if="order.sender_name"><dt>寄件人</dt><dd>{{ order.sender_name }}　<span class="num">{{ order.sender_phone }}</span></dd></div>
-            <div><dt>收件人</dt><dd>{{ order.recipient_name }}　<span class="num">{{ order.recipient_phone }}</span></dd></div>
-            <div><dt>寄送地址</dt><dd>{{ fullAddress(order.recipient_city, order.recipient_district, order.recipient_address) }}</dd></div>
-          </template>
-          <div v-if="order.ship_slot"><dt>希望時段</dt><dd>{{ slotLabel(order.ship_slot) }}</dd></div>
           <div><dt>出貨日期</dt><dd class="num">{{ order.date_label || order.delivery_date }}</dd></div>
           <div><dt>付款方式</dt><dd>{{ paymentLabel(order) }}</dd></div>
           <div>
@@ -125,6 +119,15 @@ const lead = computed(() => {
             <dd v-else class="unpaid">待付款</dd>
           </div>
         </dl>
+        <section v-if="shipsToOther(order)" class="waybill" aria-label="宅配單">
+          <h4>宅配單</h4>
+          <dl>
+            <div v-if="order.sender_name"><dt>寄件人</dt><dd>{{ order.sender_name }}　<span class="num">{{ order.sender_phone }}</span></dd></div>
+            <div><dt>收件人</dt><dd>{{ order.recipient_name }}　<span class="num">{{ order.recipient_phone }}</span></dd></div>
+            <div><dt>寄送地址</dt><dd>{{ fullAddress(order.recipient_city, order.recipient_district, order.recipient_address) }}</dd></div>
+            <div v-if="order.ship_slot"><dt>希望時段</dt><dd>{{ slotLabel(order.ship_slot) }}</dd></div>
+          </dl>
+        </section>
         <ul class="items">
           <li v-for="i in order.items" :key="i.product_id">
             <span>{{ i.name }} × {{ i.qty }}</span>
@@ -191,6 +194,18 @@ h1 {
   border-radius: var(--radius-lg);
   background: var(--surface);
   box-shadow: var(--shadow-card);
+}
+.waybill {
+  margin-top: 16px;
+  padding: 12px;
+  border: 1.5px dashed #d9c5a9;
+  border-radius: var(--radius-sm);
+}
+.waybill h4 {
+  margin: 0 0 8px;
+  color: var(--primary-ink);
+  font-size: 0.95rem;
+  letter-spacing: 0.08em;
 }
 dl {
   margin: 0;

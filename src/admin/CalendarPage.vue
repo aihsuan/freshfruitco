@@ -76,6 +76,13 @@ const dayOrders = computed(() =>
 )
 // 備貨只算還沒出貨的（例如客人提前取走的就不再抓）
 const openOrders = computed(() => dayOrders.value.filter(isOpen))
+// 社區／辦公室送達的，與要宅配寄出的分開列
+const orderGroups = computed(() =>
+  [
+    { id: 'pickup', label: '社區／辦公室', list: dayOrders.value.filter((o) => !needsShip(o)) },
+    { id: 'ship', label: '宅配', list: dayOrders.value.filter(needsShip) },
+  ].filter((g) => g.list.length),
+)
 const goneOrders = computed(() => dayOrders.value.filter((o) => !isOpen(o)))
 // 下單時的單價（水果秤重要抓在單價左右）；各社區價格不同時分開列：[{ price, qty }]
 function pricesOf(id) {
@@ -104,28 +111,31 @@ function openPrint(mode) {
   printOpen.value = true
 }
 
+// 備貨清單的一行客戶明細；宅配的印收件人、地址、寄件人
+const detailLine = (o) => {
+  const items = o.items.map((i) => `${i.name}×${i.qty}`).join('、')
+  if (needsShip(o)) {
+    const r = o.has_recipient
+      ? `${o.recipient_name} ${o.recipient_phone} ${fullAddress(o.recipient_city, o.recipient_district, o.recipient_address)}`
+      : `${o.buyer_name} ${o.buyer_phone} ${fullAddress(o.buyer_city, o.buyer_district, o.buyer_address)}`
+    const tail = `${o.ship_slot ? `（希望${slotLabel(o.ship_slot)}送達）` : ''}${o.sender_name ? `（寄件 ${o.sender_name} ${o.sender_phone}）` : ''}${shipsToOther(o) ? `（訂購 ${[o.sub_community, o.unit, o.customer_name].filter(Boolean).join(' ')}）` : ''}`
+    return `${r}${tail}：${items}${o.note ? `（備註：${o.note}）` : ''}`
+  }
+  const who = o.unit
+    ? `${o.sub_community ? o.sub_community + ' ' : ''}${o.unit}${o.customer_name ? ' ' + o.customer_name : ''}`
+    : `${o.customer_name}${o.deliver_by ? `（${o.deliver_by} 前送達）` : ''}`
+  return `${who}：${items}${o.note ? `（備註：${o.note}）` : ''}`
+}
 // 備貨清單：複製成純文字，方便貼到 LINE 或傳給倉庫
 async function copyList() {
   if (!openOrders.value.length) return toast('這天已全部出貨，沒有要備貨的商品')
+  const pickup = openOrders.value.filter((o) => !needsShip(o))
+  const ship = openOrders.value.filter(needsShip)
   const lines = [
     `【${selLabel.value} 備貨清單】共 ${openOrders.value.length} 筆、${sumQty(openOrders.value)} 件`,
     ...demand.value.map((r) => `・${r.name}${r.spec ? `（${r.spec}）` : ''} × ${r.qty}`),
-    '',
-    '【客戶明細】',
-    ...openOrders.value.map((o) => {
-      const items = o.items.map((i) => `${i.name}×${i.qty}`).join('、')
-      if (needsShip(o)) {
-        const r = o.has_recipient
-          ? `${o.recipient_name} ${o.recipient_phone} ${fullAddress(o.recipient_city, o.recipient_district, o.recipient_address)}`
-          : `${o.buyer_name} ${o.buyer_phone} ${fullAddress(o.buyer_city, o.buyer_district, o.buyer_address)}`
-        const tail = `${o.ship_slot ? `（希望${slotLabel(o.ship_slot)}送達）` : ''}${o.sender_name ? `（寄件 ${o.sender_name} ${o.sender_phone}）` : ''}${shipsToOther(o) ? `（訂購 ${[o.sub_community, o.unit, o.customer_name].filter(Boolean).join(' ')}）` : ''}`
-        return `【宅配】${r}${tail}：${items}${o.note ? `（備註：${o.note}）` : ''}`
-      }
-      const who = o.unit
-        ? `${o.sub_community ? o.sub_community + ' ' : ''}${o.unit}${o.customer_name ? ' ' + o.customer_name : ''}`
-        : `${o.customer_name}${o.deliver_by ? `（${o.deliver_by} 前送達）` : ''}`
-      return `${who}：${items}${o.note ? `（備註：${o.note}）` : ''}`
-    }),
+    ...(pickup.length ? ['', '【客戶明細】', ...pickup.map(detailLine)] : []),
+    ...(ship.length ? ['', '【宅配】', ...ship.map(detailLine)] : []),
   ]
   try {
     await navigator.clipboard.writeText(lines.join('\n'))
@@ -227,9 +237,12 @@ async function copyList() {
           <button type="button" class="btn soft" aria-label="列印出貨單" @click="openPrint('slips')"><AppIcon name="printer" :size="16" /> 出貨單</button>
         </div>
       </div>
-      <ul class="panel rows">
-        <OrderRow v-for="o in dayOrders" :key="o.id" :order="o" meta="items" />
-      </ul>
+      <template v-for="g in orderGroups" :key="g.id">
+        <h3 v-if="orderGroups.length > 1" class="group num">{{ g.label }}<small>{{ g.list.length }} 筆</small></h3>
+        <ul class="panel rows">
+          <OrderRow v-for="o in g.list" :key="o.id" :order="o" meta="items" />
+        </ul>
+      </template>
     </template>
     <p v-else class="panel empty">這天沒有出貨訂單</p>
 
@@ -264,6 +277,17 @@ async function copyList() {
 }
 .icon-btn:active {
   background: var(--sand-1);
+}
+.group {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 14px 0 8px;
+  font-size: 1rem;
+}
+.group small {
+  color: var(--muted);
+  font-weight: 500;
 }
 .hint {
   margin: 4px 0 14px;

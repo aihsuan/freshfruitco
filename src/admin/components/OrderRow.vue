@@ -248,12 +248,6 @@ async function advance() {
             <div v-if="order.sub_community"><dt>社區</dt><dd>{{ order.sub_community }}<small class="muted-note">（{{ order.community }}）</small></dd></div>
             <div><dt>{{ order.sub_community ? '戶別' : '社區 / 戶別' }}</dt><dd>{{ order.sub_community ? '' : `${order.community} ` }}{{ order.unit }}</dd></div>
           </template>
-          <template v-if="shipsToOther(order)">
-            <div v-if="order.sender_name"><dt>寄件人</dt><dd>{{ order.sender_name }}　<a class="num tel" :href="`tel:${order.sender_phone}`">{{ order.sender_phone }}</a></dd></div>
-            <div><dt>收件人</dt><dd>{{ order.recipient_name }}　<a class="num tel" :href="`tel:${order.recipient_phone}`">{{ order.recipient_phone }}</a></dd></div>
-            <div><dt>寄送地址</dt><dd>{{ fullAddress(order.recipient_city, order.recipient_district, order.recipient_address) }}</dd></div>
-          </template>
-          <div v-if="order.ship_slot"><dt>希望時段</dt><dd>{{ slotLabel(order.ship_slot) }}</dd></div>
           <div><dt>出貨日期</dt><dd class="num">{{ order.delivery_date }}</dd></div>
           <div>
             <dt>付款方式</dt>
@@ -272,6 +266,15 @@ async function advance() {
             </dd>
           </div>
         </dl>
+        <section v-if="shipsToOther(order)" class="waybill" aria-label="宅配單">
+          <h4>宅配單</h4>
+          <dl>
+            <div v-if="order.sender_name"><dt>寄件人</dt><dd>{{ order.sender_name }}　<a class="num tel" :href="`tel:${order.sender_phone}`">{{ order.sender_phone }}</a></dd></div>
+            <div><dt>收件人</dt><dd>{{ order.recipient_name }}　<a class="num tel" :href="`tel:${order.recipient_phone}`">{{ order.recipient_phone }}</a></dd></div>
+            <div><dt>寄送地址</dt><dd>{{ fullAddress(order.recipient_city, order.recipient_district, order.recipient_address) }}</dd></div>
+            <div v-if="order.ship_slot"><dt>希望時段</dt><dd>{{ slotLabel(order.ship_slot) }}</dd></div>
+          </dl>
+        </section>
         <ul class="items">
           <li v-for="i in order.items" :key="i.product_id">
             <span>{{ i.name }} × {{ i.qty }}</span>
@@ -560,6 +563,22 @@ async function advance() {
 }
 .open .detail {
   padding-bottom: 14px;
+}
+.waybill {
+  margin-top: 10px;
+  padding: 12px;
+  border: 1.5px dashed #d9c5a9;
+  border-radius: var(--radius-sm);
+}
+.waybill h4 {
+  margin: 0 0 8px;
+  color: var(--primary-ink);
+  font-size: 0.95rem;
+  letter-spacing: 0.08em;
+}
+.waybill dl {
+  padding: 0;
+  background: none;
 }
 dl {
   display: grid;

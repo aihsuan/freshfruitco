@@ -60,7 +60,7 @@ export function usePrint() {
   const communityOf = (o) => store.communityName(o.community_id) || o.community
 
   // 送達地點：有子社區就看子社區，沒有就是整個社區；宅配每張訂單各自一個
-  // 社區訂單寄給其他收件人的不用簽收單（noSign），排在最後
+  // 宅配的排在社區後面；社區訂單寄給其他收件人的不用簽收單（noSign）
   // 簽收單只算還沒出貨的（counted）；整個地點都出貨了就全部算，方便補印
   // 回傳 [{ key, place, delivery, orders, counted, qty }]
   function placesOf(orders) {
@@ -71,7 +71,7 @@ export function usePrint() {
       if (!map.has(key)) map.set(key, { key, delivery, noSign: shipsToOther(o), place: delivery ? `宅配 ${contactOf(o).to}` : o.sub_community || communityOf(o), orders: [] })
       map.get(key).orders.push(o)
     }
-    return [...map.values()].sort((a, b) => a.noSign - b.noSign).map((g) => {
+    return [...map.values()].sort((a, b) => a.delivery - b.delivery).map((g) => {
       const left = g.orders.filter(isOpen)
       const counted = left.length ? left : g.orders
       return { ...g, counted, qty: qtyOf(counted) }

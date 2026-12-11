@@ -22,6 +22,8 @@ const pick = ref(true)
 const chosen = ref(new Set()) // 出貨單：訂單 id
 const signs = ref(new Set()) // 簽收單：地點 key
 const places = computed(() => placesOf(props.orders))
+// 列出順序與印出來的順序相同（依地點，社區在前、宅配在後）
+const slipOrders = computed(() => places.value.flatMap((g) => g.orders))
 const signPlaces = computed(() => places.value.filter((g) => !g.noSign)) // 寄給其他收件人的不用簽收單
 const result = ref(null) // { ok, text }
 watch(
@@ -103,7 +105,7 @@ async function start() {
         <strong>出貨單 <small class="num">已選 {{ chosen.size }} / {{ orders.length }}</small></strong>
         <button type="button" class="all" @click="toggleAll">{{ all ? '全部取消' : '全選' }}</button>
       </div>
-      <label v-for="o in orders" :key="o.id" class="opt">
+      <label v-for="o in slipOrders" :key="o.id" class="opt">
         <input type="checkbox" :checked="chosen.has(o.id)" @change="chosen = toggled(chosen, o.id)" />
         <span>{{ name(o) }}<small class="num">{{ o.id }}{{ o.status === 'shipped' ? '・已出貨' : '' }}</small></span>
       </label>

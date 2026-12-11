@@ -34,23 +34,23 @@ const isOpenDate = computed(() => site.community?.date_mode === 'open')
 // 辦公室：希望幾點前送達（24 小時制，08:00～20:00 每半小時）
 const DELIVER_TIMES = Array.from({ length: 25 }, (_, i) => `${String(8 + Math.floor(i / 2)).padStart(2, '0')}:${i % 2 ? '30' : '00'}`)
 
-const PROFILE_KEY = 'ffc-profile-v1'
-const saved = JSON.parse(localStorage.getItem(PROFILE_KEY) || '{}')
+// 不記住、也不自動帶入客人填過的資料（姓名、電話、地址…），避免客人覺得個資被留存；並清掉舊版留在手機上的
+localStorage.removeItem('ffc-profile-v1')
 
 const form = reactive({
-  name: saved.name || '',
-  unit: saved.unit || '',
-  sub_community: saved.sub_community || '',
-  office_name: saved.office_name || '',
+  name: '',
+  unit: '',
+  sub_community: '',
+  office_name: '',
   deliver_by: '',
   date: '',
-  payment: saved.payment || '',
+  payment: '',
   note: '',
-  buyer_name: saved.buyer_name || '',
-  buyer_phone: saved.buyer_phone || '',
-  buyer_city: saved.buyer_city || '',
-  buyer_district: saved.buyer_district || '',
-  buyer_address: saved.buyer_address || '',
+  buyer_name: '',
+  buyer_phone: '',
+  buyer_city: '',
+  buyer_district: '',
+  buyer_address: '',
   has_recipient: false,
   recipient_name: '',
   recipient_phone: '',
@@ -58,16 +58,12 @@ const form = reactive({
   recipient_district: '',
   recipient_address: '',
   ship_slot: '',
-  sender_name: saved.sender_name || '',
-  sender_phone: saved.sender_phone || '',
+  sender_name: '',
+  sender_phone: '',
 })
 // 社區取貨、辦公室：社區有開啟時，可以改寄給其他收件人（例如送禮）；訂購人與付款方式不變，運費加進訂單
 const canShip = computed(() => !isDelivery.value && !!site.community?.allow_ship)
 const shipOther = computed(() => canShip.value && form.has_recipient)
-// 辦公室已經填了訂購人，寄件人先帶入同一個名字
-watch(shipOther, (on) => {
-  if (on && isOffice.value && !form.sender_name.trim()) form.sender_name = form.office_name.trim()
-})
 // 子社區：多個社區共用時才顯示「社區名稱」選單（只列後台設定的名稱）
 const subs = computed(() => (!isDelivery.value && !isOffice.value ? site.community?.sub_communities || [] : []))
 watch(
@@ -136,7 +132,7 @@ const payments = computed(() => {
     note: d.id === 'monthly' ? '每月統一結帳' : '',
   }))
 })
-// 已記住的付款方式若被後台關閉就清掉
+// 選好的付款方式若被後台關閉就清掉
 watch(
   payments,
   (list) => {
@@ -281,34 +277,6 @@ async function submit() {
     }
     const res = await submitOrder(order, token).finally(() => ts?.reset())
     notePurchased(slug, order.items.map((i) => i.product_id))
-    // 記住這支手機的資料，下次自動帶入（不含收件人與備註）
-    localStorage.setItem(
-      PROFILE_KEY,
-      JSON.stringify({
-        name: FEATURES.collectName ? form.name.trim() : '',
-        unit: delivery || office ? saved.unit || '' : order.unit,
-        sub_community: order.sub_community || saved.sub_community || '',
-        office_name: office ? order.customer_name : saved.office_name || '',
-        payment: order.payment_method,
-        sender_name: order.sender_name || saved.sender_name || '',
-        sender_phone: order.sender_phone || saved.sender_phone || '',
-        ...(delivery
-          ? {
-              buyer_name: order.buyer_name,
-              buyer_phone: order.buyer_phone,
-              buyer_city: order.buyer_city,
-              buyer_district: order.buyer_district,
-              buyer_address: order.buyer_address,
-            }
-          : {
-              buyer_name: saved.buyer_name,
-              buyer_phone: saved.buyer_phone,
-              buyer_city: saved.buyer_city,
-              buyer_district: saved.buyer_district,
-              buyer_address: saved.buyer_address,
-            }),
-      }),
-    )
     const savedOrder = {
       ...order,
       id: res.id,
@@ -360,7 +328,7 @@ async function submit() {
       <template v-if="isOffice">
         <div class="field">
           <label for="f-office-name" class="label">訂購人</label>
-          <input id="f-office-name" v-model="form.office_name" class="input" :class="{ invalid: errors.office_name }" placeholder="請輸入姓名" autocomplete="name" maxlength="40" :aria-invalid="!!errors.office_name" aria-describedby="e-office-name" />
+          <input id="f-office-name" v-model="form.office_name" class="input" :class="{ invalid: errors.office_name }" placeholder="請輸入姓名" autocomplete="off" maxlength="40" :aria-invalid="!!errors.office_name" aria-describedby="e-office-name" />
           <p id="e-office-name" class="error" role="alert">{{ errors.office_name }}</p>
         </div>
         <div class="field">
@@ -391,7 +359,7 @@ async function submit() {
         </div>
         <div v-if="FEATURES.collectName" class="field">
           <label for="f-name" class="label">訂購人</label>
-          <input id="f-name" v-model="form.name" class="input" :class="{ invalid: errors.name }" placeholder="請輸入姓名" autocomplete="name" :aria-invalid="!!errors.name" aria-describedby="e-name" />
+          <input id="f-name" v-model="form.name" class="input" :class="{ invalid: errors.name }" placeholder="請輸入姓名" autocomplete="off" :aria-invalid="!!errors.name" aria-describedby="e-name" />
           <p id="e-name" class="error" role="alert">{{ errors.name }}</p>
         </div>
         <div class="field">
@@ -405,12 +373,12 @@ async function submit() {
       <template v-else>
         <div class="field">
           <label for="f-buyer-name" class="label">訂購人姓名</label>
-          <input id="f-buyer-name" v-model="form.buyer_name" class="input" :class="{ invalid: errors.buyer_name }" placeholder="請輸入姓名" autocomplete="name" maxlength="40" :aria-invalid="!!errors.buyer_name" aria-describedby="e-buyer-name" />
+          <input id="f-buyer-name" v-model="form.buyer_name" class="input" :class="{ invalid: errors.buyer_name }" placeholder="請輸入姓名" autocomplete="off" maxlength="40" :aria-invalid="!!errors.buyer_name" aria-describedby="e-buyer-name" />
           <p id="e-buyer-name" class="error" role="alert">{{ errors.buyer_name }}</p>
         </div>
         <div class="field">
           <label for="f-buyer-phone" class="label">電話</label>
-          <input id="f-buyer-phone" v-model="form.buyer_phone" class="input num" :class="{ invalid: errors.buyer_phone }" type="tel" inputmode="tel" placeholder="手機或市話，例 0912345678" autocomplete="tel" maxlength="20" :aria-invalid="!!errors.buyer_phone" aria-describedby="e-buyer-phone" />
+          <input id="f-buyer-phone" v-model="form.buyer_phone" class="input num" :class="{ invalid: errors.buyer_phone }" type="tel" inputmode="tel" placeholder="手機或市話，例 0912345678" autocomplete="off" maxlength="20" :aria-invalid="!!errors.buyer_phone" aria-describedby="e-buyer-phone" />
           <p id="e-buyer-phone" class="error" role="alert">{{ errors.buyer_phone }}</p>
         </div>
 
@@ -469,17 +437,23 @@ async function submit() {
           <input id="f-ship-other" v-model="form.has_recipient" type="checkbox" />
           <span>寄給其他收件人 <small>宅配到指定地址</small></span>
         </label>
-        <div v-if="shipOther" class="ship-box">
+        <section v-if="shipOther" class="waybill" aria-labelledby="wb-title">
+          <header class="wb-head">
+            <h2 id="wb-title" class="serif"><AppIcon name="box" :size="20" /> 宅配單</h2>
+            <p>寄件人可以和上面的訂購人不同，例如用家人的名字送禮。</p>
+          </header>
+          <h3 class="wb-part">寄件人</h3>
           <div class="field">
             <label for="f-sender-name" class="label">寄件人姓名</label>
-            <input id="f-sender-name" v-model="form.sender_name" class="input" :class="{ invalid: errors.sender_name }" placeholder="請輸入寄件人姓名" autocomplete="name" maxlength="40" :aria-invalid="!!errors.sender_name" aria-describedby="e-sender-name" />
+            <input id="f-sender-name" v-model="form.sender_name" class="input" :class="{ invalid: errors.sender_name }" placeholder="請輸入寄件人姓名" autocomplete="off" maxlength="40" :aria-invalid="!!errors.sender_name" aria-describedby="e-sender-name" />
             <p id="e-sender-name" class="error" role="alert">{{ errors.sender_name }}</p>
           </div>
           <div class="field">
             <label for="f-sender-phone" class="label">寄件人電話</label>
-            <input id="f-sender-phone" v-model="form.sender_phone" class="input num" :class="{ invalid: errors.sender_phone }" type="tel" inputmode="tel" placeholder="手機或市話，例 0912345678" autocomplete="tel" maxlength="20" :aria-invalid="!!errors.sender_phone" aria-describedby="e-sender-phone" />
+            <input id="f-sender-phone" v-model="form.sender_phone" class="input num" :class="{ invalid: errors.sender_phone }" type="tel" inputmode="tel" placeholder="手機或市話，例 0912345678" autocomplete="off" maxlength="20" :aria-invalid="!!errors.sender_phone" aria-describedby="e-sender-phone" />
             <p id="e-sender-phone" class="error" role="alert">{{ errors.sender_phone }}</p>
           </div>
+          <h3 class="wb-part">收件人</h3>
           <AddressFields :form="form" :errors="errors" who="recipient" label="收件人地址" />
           <div class="field">
             <label for="f-ship-slot" class="label">希望送達時段 <span class="tag">選填</span></label>
@@ -500,7 +474,7 @@ async function submit() {
               出貨日期是寄出的日期，送達時間依物流而定。一張訂單寄一個地址。
             </span>
           </p>
-        </div>
+        </section>
       </template>
 
       <div class="field">
@@ -557,11 +531,42 @@ async function submit() {
   font-size: 0.85rem;
   font-weight: 500;
 }
-.ship-box {
-  margin-bottom: 4px;
+.waybill {
+  margin: 0 0 22px;
+  padding: 18px 16px 4px;
+  border: 1.5px dashed var(--line-strong, #d9c5a9);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
 }
-.ship-box .ship-note {
-  margin-top: 0;
+.wb-head h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 1.25rem;
+  letter-spacing: 0.08em;
+}
+.wb-head h2 :deep(svg) {
+  color: var(--primary-ink);
+}
+.wb-head p {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 0.88rem;
+  line-height: 1.5;
+}
+.wb-part {
+  margin: 18px 0 12px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  background: var(--sand-1);
+  color: var(--primary-ink);
+  font-size: 0.95rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+}
+.waybill .ship-note {
+  margin: 0 0 14px;
 }
 .error.muted-line {
   color: var(--muted);
