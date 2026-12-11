@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useCartStore } from '../stores/cart'
 import { useCommunity } from '../composables/useCommunity'
@@ -24,7 +24,11 @@ const router = useRouter()
 const community = useCommunity()
 const site = useSiteStore()
 const base = useBase()
-site.load(String(router.currentRoute.value.params.slug))
+const slug = String(router.currentRoute.value.params.slug)
+site.load(slug)
+// 社區設定載入後才顯示表單：否則會先出現預設的格式與付款方式（例如沒開放的 LINE Pay）
+const ready = computed(() => site.community?.slug === slug)
+const loadFailed = computed(() => !ready.value && !site.loading && !!site.error)
 
 // 訂購資訊格式：unit 社區取貨（戶別）／office 辦公室（訂購人＋幾點前送達）／delivery 宅配（訂購人姓名電話地址）
 const isDelivery = computed(() => site.community?.order_form === 'delivery')
@@ -80,9 +84,10 @@ const errors = reactive({})
 const tsEl = ref(null)
 let ts = null
 let tsLoad = null
-onMounted(() => {
-  if (!turnstileEnabled() || !tsEl.value) return
-  tsLoad = mountTurnstile(tsEl.value)
+// 表單等社區設定載入後才出現，所以等驗證元件的位置出現再建立
+watch(tsEl, (el) => {
+  if (!turnstileEnabled() || !el || tsLoad) return
+  tsLoad = mountTurnstile(el)
     .then((w) => (ts = w))
     .catch((e) => logError(e.message))
 })
@@ -209,6 +214,7 @@ const focusId = (key) =>
   })[key] || `f-${key.replace('_', '-')}`
 
 async function submit() {
+  if (!ready.value) return
   if (site.orderState !== 'open') {
     submitError.value = site.orderState === 'paused' ? '本期團購尚未開放' : '本期團購目前未開放下單'
     return
@@ -227,7 +233,6 @@ async function submit() {
   try {
     const delivery = isDelivery.value
     const office = isOffice.value
-    const slug = site.community?.slug || String(router.currentRoute.value.params.slug)
     const order = {
       community_slug: slug,
       community: community.value,
@@ -323,7 +328,23 @@ async function submit() {
   <div>
     <PageHeader title="訂購資訊" :back="`${base}/cart`" />
 
-    <form class="scroll" novalidate @submit.prevent="submit">
+    <div v-if="!ready" class="scroll">
+      <div v-if="site.notFound" class="state" role="alert">
+        <p>找不到這個社區，請確認網址是否正確。</p>
+      </div>
+      <div v-else-if="loadFailed" class="state" role="alert">
+        <p>載入失敗，請檢查網路後再試一次。</p>
+        <button type="button" class="retry" @click="site.load(slug, true)">重新載入</button>
+      </div>
+      <div v-else aria-busy="true" aria-label="訂購資訊載入中">
+        <div v-for="n in 4" :key="n" class="sk">
+          <span class="sk-label" />
+          <span class="sk-input" />
+        </div>
+      </div>
+    </div>
+
+    <form v-else class="scroll" novalidate @submit.prevent="submit">
       <!-- 格式：辦公室 -->
       <template v-if="isOffice">
         <div class="field">
@@ -498,7 +519,7 @@ async function submit() {
         </span>
       </div>
       <p v-if="submitError" class="submit-error" role="alert">{{ submitError }}</p>
-      <button type="button" class="btn-primary" :disabled="submitting" @click="submit">
+      <button type="button" class="btn-primary" :disabled="submitting || !ready" @click="submit">
         <template v-if="paying"><span class="spinner" aria-hidden="true" /> 前往 LINE Pay…</template>
         <template v-else-if="submitting"><span class="spinner" aria-hidden="true" /> 送出中…</template>
         <template v-else>送出訂單 <AppIcon name="arrow-right" /></template>
@@ -509,6 +530,48 @@ async function submit() {
 
 <style scoped src="../components/form-fields.css"></style>
 <style scoped>
+.state {
+  margin: 60px 0;
+  text-align: center;
+  color: var(--muted);
+}
+.state p {
+  margin: 0;
+}
+.retry {
+  display: block;
+  min-height: 44px;
+  margin: 14px auto 0;
+  padding: 0 22px;
+  border-radius: var(--radius-pill);
+  background: var(--sand-1);
+  color: var(--primary-ink);
+  font-weight: 700;
+}
+.sk {
+  margin-bottom: 42px;
+}
+.sk span {
+  display: block;
+  border-radius: var(--radius-sm);
+  background: linear-gradient(100deg, var(--sand-1) 30%, #f4ede2 50%, var(--sand-1) 70%);
+  background-size: 250% 100%;
+  animation: shimmer 1.3s linear infinite;
+}
+.sk .sk-label {
+  width: 84px;
+  height: 20px;
+  margin-bottom: 14px;
+  border-radius: 6px;
+}
+.sk .sk-input {
+  height: 56px;
+}
+@keyframes shimmer {
+  to {
+    background-position: -150% 0;
+  }
+}
 .check-row {
   display: flex;
   align-items: center;
