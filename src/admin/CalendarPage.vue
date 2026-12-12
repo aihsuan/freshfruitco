@@ -20,7 +20,8 @@ const selected = ref('')
 // 依出貨日期分組
 const byDate = computed(() => {
   const map = {}
-  for (const o of store.scopedOrders) (map[o.delivery_date] ||= []).push(o)
+  // 合併列印的訂單跟著較早的那天出貨
+  for (const o of store.scopedOrders) (map[store.shipDate(o)] ||= []).push(o)
   return map
 })
 
@@ -83,6 +84,10 @@ const orderGroups = computed(() =>
     { id: 'ship', label: '宅配', list: dayOrders.value.filter(needsShip) },
   ].filter((g) => g.list.length),
 )
+// 原本是這天出貨、但合併到其他天的：另外列出來提醒，不算進這天的備貨與列印
+const movedOrders = computed(() =>
+  store.scopedOrders.filter((o) => o.delivery_date === selected.value && store.shipDate(o) !== selected.value),
+)
 const goneOrders = computed(() => dayOrders.value.filter((o) => !isOpen(o)))
 // 下單時的單價（水果秤重要抓在單價左右）；各社區價格不同時分開列：[{ price, qty }]
 function pricesOf(id) {
@@ -140,7 +145,7 @@ function collectLines() {
   let count = 0
   const body = []
   for (const [area, list] of [...areas].sort((a, b) => a[0].localeCompare(b[0], 'zh-Hant'))) {
-    const { due, paid, sum } = collectOf(list)
+    const { due, paid, sum } = collectOf(list, (o) => store.validMerge(o)?.lead || o.id)
     if (!due.length && !paid.length) continue
     total += sum
     count += due.length
@@ -274,6 +279,13 @@ async function copyList() {
       </template>
     </template>
     <p v-else class="panel empty">這天沒有出貨訂單</p>
+
+    <template v-if="movedOrders.length">
+      <h3 class="group num">已合併到其他天出貨<small>{{ movedOrders.length }} 筆</small></h3>
+      <ul class="panel rows">
+        <OrderRow v-for="o in movedOrders" :key="o.id" :order="o" meta="items" />
+      </ul>
+    </template>
 
     <PrintSheet :open="printOpen" :date="selected" :label="selLabel" :orders="dayOrders" :demand="demand" :mode="printMode" @close="printOpen = false" />
   </section>

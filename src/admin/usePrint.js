@@ -45,12 +45,21 @@ function signedOf(orders) {
   return mdw(isoDate(new Date(Math.max(...orders.map((o) => +new Date(o.shipped_at))))))
 }
 
-// 代收貨款：櫃檯幫忙收錢用。一筆訂單一行，不合併（同一戶有兩筆就列兩行，由團主自己對）
+// 代收貨款：櫃檯幫忙收錢用。一筆訂單一行，不自動合併（同一戶有兩筆就列兩行；團主手動合併列印的才合成一行）
 // 月結（月底結帳）與宅配不經過櫃檯收款，不列。回傳 { due: [{ who, id, total }], paid: [{ who, id }], sum }
-export function collectOf(orders) {
-  const list = orders
-    .filter((o) => !needsShip(o) && o.payment_method !== 'monthly')
-    .map((o) => ({ who: o.unit || o.customer_name || '未填', id: o.id, total: o.total, paid: o.payment_status === 'paid' }))
+// leadOf(o)：合併列印的訂單回傳代表這組的訂單 id，同一組合成一行（訂單編號用＋連接）
+export function collectOf(orders, leadOf = (o) => o.id) {
+  const rows = new Map()
+  for (const o of orders.filter((x) => !needsShip(x) && x.payment_method !== 'monthly')) {
+    const k = leadOf(o)
+    const row = rows.get(k)
+    if (row) {
+      row.ids.push(o.id)
+      row.total += o.total
+    } else rows.set(k, { who: o.unit || o.customer_name || '未填', ids: [o.id], total: o.total, paid: o.payment_status === 'paid' })
+  }
+  const list = [...rows.values()]
+    .map((x) => ({ ...x, id: x.ids.join('＋') }))
     .sort((a, b) => a.who.localeCompare(b.who, 'zh-Hant', { numeric: true }) || a.id.localeCompare(b.id))
   const due = list.filter((x) => !x.paid)
   return { due, paid: list.filter((x) => x.paid), sum: due.reduce((n, x) => n + x.total, 0) }
@@ -68,6 +77,22 @@ export function usePrint() {
       orders: orders.length,
       items: demand,
     })
+
+  // 合併列印：代表這組的訂單 id（沒有合併就是自己）與這組的所有訂單
+  const leadOf = (o) => store.validMerge(o)?.lead || o.id
+  const membersOf = (o) => store.validMerge(o)?.members || [o]
+  // 合併的訂單：同一商品、同一單價合成一行
+  function mergedItems(list) {
+    const map = new Map()
+    for (const o of list)
+      for (const i of o.items) {
+        const k = `${i.product_id}|${i.price}`
+        const row = map.get(k)
+        if (row) row.qty += i.qty
+        else map.set(k, { ...i })
+      }
+    return [...map.values()]
+  }
 
   const communityOf = (o) => store.communityName(o.community_id) || o.community
 
@@ -96,13 +121,15 @@ export function usePrint() {
     const signed = signedOf(g.counted)
     return g.delivery
       ? deliverySignReceipt({ contact: contactOf(o), qty: g.qty, date: md(o.delivery_date), id: o.id, signed })
-      : signReceipt({ place: g.place, date: mdw(o.delivery_date), orders: g.counted.length, qty: g.qty, signed, collect: collectOf(g.counted) })
+      : signReceipt({ place: g.place, date: mdw(o.delivery_date), orders: g.counted.length, qty: g.qty, signed, collect: collectOf(g.counted, leadOf) })
   }
 
-  const itemsOf = (o) => {
+  // 出貨單、簽收單上的商品；合併列印的把整組的商品一起列。withPrice：附單價（含金額的出貨單）
+  const itemsOf = (o, withPrice = false) => {
     const specs = new Map(store.products.map((p) => [p.id, p.spec]))
-    return o.items.map((i) => ({ name: i.name, qty: i.qty, spec: specs.get(i.product_id) || '' }))
+    return mergedItems(membersOf(o)).map((i) => ({ name: i.name, qty: i.qty, spec: specs.get(i.product_id) || '', ...(withPrice ? { price: i.price } : {}) }))
   }
+  const idsOf = (o) => membersOf(o).map((x) => x.id).join('＋')
   // 社區／辦公室訂單的收件對象：有戶別就以戶別為主
   const receiverOf = (o) =>
     o.unit
@@ -113,19 +140,28 @@ export function usePrint() {
   const customerSignOf = (o) =>
     o.buyer_name
       ? signOf(placesOf([o])[0])
-      : customerSignReceipt({ ...receiverOf(o), items: itemsOf(o), date: md(o.delivery_date), id: o.id, signed: signedOf([o]) })
+      : customerSignReceipt({ ...receiverOf(o), items: itemsOf(o), date: md(store.shipDate(o)), id: idsOf(o), signed: signedOf(membersOf(o)) })
 
   // 出貨單能不能附金額：寄給別人（收件人不是訂購人）的不印，避免收禮的人看到價格
   const canShowAmount = (o) => !o.has_recipient
   // 一張訂單的出貨單；withAmount：附上金額與付款狀態（給需要知道金額的客人）
   function slipOf(o, withAmount = false) {
-    const same = store.orders.filter(
-      (x) =>
-        x.status !== 'cancelled' &&
-        x.delivery_date === o.delivery_date &&
-        customerKey(x) === customerKey(o) &&
-        (x.id === o.id || (!shipsToOther(x) && !shipsToOther(o))), // 寄給別人的另外打包，不算在同一戶的張數
+    // 同一天同一戶有幾張出貨單（合併列印的算一張；寄給別人的另外打包，不算）
+    const units = new Set(
+      store.orders
+        .filter(
+          (x) =>
+            x.status !== 'cancelled' &&
+            store.shipDate(x) === store.shipDate(o) &&
+            customerKey(x) === customerKey(o) &&
+            (leadOf(x) === leadOf(o) || (!shipsToOther(x) && !shipsToOther(o))),
+        )
+        .sort((a, b) => a.created_at.localeCompare(b.created_at))
+        .map(leadOf),
     )
+    const same = [...units]
+    const list = membersOf(o)
+    const sum = (f) => list.reduce((n, x) => n + f(x), 0)
     const to = needsShip(o)
       ? { place: '宅配', contact: contactOf(o) }
       : receiverOf(o)
@@ -133,22 +169,22 @@ export function usePrint() {
       ...to,
       by: o.deliver_by,
       slot: slotLabel(o.ship_slot),
-      items: withAmount && canShowAmount(o) ? itemsOf(o).map((i, n) => ({ ...i, price: o.items[n].price })) : itemsOf(o),
+      items: itemsOf(o, withAmount && canShowAmount(o)),
       money:
         withAmount && canShowAmount(o)
           ? {
-              subtotal: o.subtotal ?? o.total - (o.shipping_fee || 0),
-              fee: o.shipping_fee || 0,
-              total: o.total,
+              subtotal: sum((x) => x.subtotal ?? x.total - (x.shipping_fee || 0)),
+              fee: sum((x) => x.shipping_fee || 0),
+              total: sum((x) => x.total),
               label: paymentLabel(o),
               paid: o.payment_status === 'paid',
               monthly: o.payment_method === 'monthly',
             }
           : null,
       note: o.note,
-      seq: same.length > 1 ? `第 ${same.findIndex((x) => x.id === o.id) + 1} 張，共 ${same.length} 張` : '',
-      date: md(o.delivery_date),
-      id: o.id,
+      seq: same.length > 1 ? `第 ${same.indexOf(leadOf(o)) + 1} 張，共 ${same.length} 張` : '',
+      date: md(store.shipDate(o)),
+      id: idsOf(o),
     })
   }
 
@@ -174,5 +210,5 @@ export function usePrint() {
     toast(error || `已列印${label}${miss.length ? `，「${miss.join('')}」印不出來，請手寫補上` : ''}`)
   }
 
-  return { state, pickOf, placesOf, signOf, customerSignOf, slipOf, canShowAmount, run, printOne }
+  return { state, pickOf, placesOf, signOf, customerSignOf, slipOf, canShowAmount, leadOf, run, printOne }
 }

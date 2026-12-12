@@ -166,6 +166,6 @@ export function slipReceipt({ place, to, name, contact, by, slot, items, note, s
     ...(money ? [...moneyLines(money), rule] : []),
     ...(note ? wrap(`備註：${note}`, LINE_W).map((text) => ({ text, bold: true })) : []),
     { text: `共 ${items.reduce((n, i) => n + i.qty, 0)} 件${seq ? `（${seq}）` : ''}` },
-    { text: `${date} 出貨 ${id}` },
+    ...normal(`${date} 出貨 ${id}`),
   ]
 }

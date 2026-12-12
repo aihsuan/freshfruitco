@@ -989,6 +989,18 @@ export async function deleteMonthlyCustomer(id) {
 }
 
 // 一次把多張訂單標記為已付款（月結結清）
+// 合併列印：把這些訂單設成同一組（group 為空字串＝取消合併）
+export async function setMergeGroup(ids, group) {
+  if (!ids.length) return
+  if (!supabase) {
+    for (const o of db().orders) if (ids.includes(o.id)) o.merge_group = group
+    save()
+    return
+  }
+  const { error } = await supabase.from('orders').update({ merge_group: group }).in('id', ids)
+  if (error) throw error
+}
+
 export async function markOrdersPaid(ids) {
   if (!ids.length) return
   const paid_at = new Date().toISOString()

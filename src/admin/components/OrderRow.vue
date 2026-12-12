@@ -4,7 +4,8 @@ import { computed, ref } from 'vue'
 import { useAdminStore, STATUS, stockOf } from '../../stores/admin'
 import { paymentLabel, PAYMENT_STATUS, PAYMENT_DEFAULTS, normalizePayments } from '../../utils/payments'
 import { fullAddress } from '../../data/twDistricts'
-import { updateOrderPayment, updateOrderMethod, adminCancelOrder, adminUpdateOrderItems } from '../../services/api'
+import { updateOrderPayment, updateOrderMethod, adminCancelOrder, adminUpdateOrderItems, setMergeGroup } from '../../services/api'
+import { canMerge, sameKind } from '../../utils/merge'
 import BottomSheet from './BottomSheet.vue'
 import QtyStepper from '../../components/QtyStepper.vue'
 import { useToast } from '../useToast'
@@ -31,12 +32,17 @@ const payStatus = computed(() => props.order.payment_status || 'unpaid')
 const payBusy = ref(false)
 async function togglePaid() {
   const to = payStatus.value === 'paid' ? 'unpaid' : 'paid'
-  if (to === 'unpaid' && !confirm('確定要把這筆訂單改回「待付款」嗎？')) return
+  // 合併列印的訂單一起標記
+  const list = merge.value?.valid ? merge.value.members : [props.order]
+  const many = list.length > 1 ? `（合併的 ${list.length} 筆一起）` : ''
+  if (to === 'unpaid' && !confirm(`確定要把這筆訂單改回「待付款」嗎？${many}`)) return
   payBusy.value = true
   try {
-    await updateOrderPayment(props.order.id, to)
-    props.order.payment_status = to
-    toast(`${props.order.customer_name || props.order.unit}：${PAYMENT_STATUS[to].label}`)
+    for (const o of list) {
+      await updateOrderPayment(o.id, to)
+      o.payment_status = to
+    }
+    toast(`${props.order.customer_name || props.order.unit}：${PAYMENT_STATUS[to].label}${many}`)
   } catch {
     toast('更新失敗，請再試一次')
   } finally {
@@ -77,6 +83,73 @@ async function saveMethod() {
     toast('更新失敗，請再試一次')
   } finally {
     methodBusy.value = false
+  }
+}
+
+/* ---------- 合併列印 ---------- */
+// 同一戶的訂單可以手動合併：列印時出貨單一張、代收一行，跟著較早的那天出貨；訂單與統計不變
+const merge = computed(() => store.mergeOf(props.order))
+const mergedWith = computed(() => (merge.value?.valid ? merge.value.members.filter((o) => o.id !== props.order.id) : []))
+const movedTo = computed(() => (store.shipDate(props.order) !== props.order.delivery_date ? store.shipDate(props.order) : ''))
+const md = (iso) => iso.slice(5).replace('-', '/').replace(/^0/, '')
+const mergeOpen = ref(false)
+const mergePick = ref(new Set())
+const mergeBusy = ref(false)
+const whoOf = (o) => o.unit || o.customer_name || ''
+// 可以合併的：同社區（含子社區）、付款方式與狀態相同、沒出貨、不是宅配，而且還沒在同一組
+const candidates = computed(() => {
+  const o = props.order
+  return store.orders
+    .filter((x) => x.id !== o.id && canMerge(x) && sameKind(x, o) && !(merge.value && merge.value.group === x.merge_group))
+    .sort((a, b) => (whoOf(b) === whoOf(o)) - (whoOf(a) === whoOf(o)) || a.delivery_date.localeCompare(b.delivery_date))
+})
+const showAll = ref(false)
+const shownCandidates = computed(() => (showAll.value ? candidates.value : candidates.value.filter((x) => whoOf(x) === whoOf(props.order))))
+function openMerge() {
+  mergePick.value = new Set()
+  showAll.value = !candidates.value.some((x) => whoOf(x) === whoOf(props.order))
+  mergeOpen.value = true
+}
+function togglePick(id) {
+  const s = new Set(mergePick.value)
+  if (!s.delete(id)) s.add(id)
+  mergePick.value = s
+}
+async function saveMerge() {
+  const picked = candidates.value.filter((x) => mergePick.value.has(x.id))
+  if (!picked.length) return
+  // 已經在其他組的，整組一起併進來
+  const groups = new Set([props.order, ...picked].map((x) => x.merge_group).filter(Boolean))
+  const group = props.order.merge_group || picked.find((x) => x.merge_group)?.merge_group || `m${Date.now().toString(36)}`
+  const list = store.orders.filter((x) => x === props.order || picked.includes(x) || (x.merge_group && groups.has(x.merge_group)))
+  mergeBusy.value = true
+  try {
+    await setMergeGroup(list.map((x) => x.id), group)
+    for (const x of list) x.merge_group = group
+    mergeOpen.value = false
+    const info = store.mergeOf(props.order)
+    toast(`已合併 ${info.members.length} 筆，${md(info.date)} 一起出貨`)
+  } catch {
+    toast('合併失敗，請再試一次')
+  } finally {
+    mergeBusy.value = false
+  }
+}
+async function unmerge() {
+  const info = merge.value
+  if (!info) return
+  // 剩下一筆就整組解除
+  const rest = store.orders.filter((x) => x.merge_group === info.group && x.id !== props.order.id && x.status !== 'cancelled')
+  const list = rest.length < 2 ? [props.order, ...store.orders.filter((x) => x.merge_group === info.group && x !== props.order)] : [props.order]
+  mergeBusy.value = true
+  try {
+    await setMergeGroup(list.map((x) => x.id), '')
+    for (const x of list) x.merge_group = ''
+    toast('已取消合併列印')
+  } catch {
+    toast('取消失敗，請再試一次')
+  } finally {
+    mergeBusy.value = false
   }
 }
 
@@ -190,10 +263,14 @@ const next = {
 
 async function advance() {
   const n = next[props.order.status]
+  // 標記已出貨／改回未出貨：合併列印的訂單一起
+  const joint = merge.value?.valid && (n.to === 'shipped' || props.order.status === 'shipped')
+  const list = joint ? merge.value.members : [props.order]
   busy.value = true
   try {
     const r = await store.setStatus(props.order, n.to)
-    toast(`${props.order.customer_name || props.order.unit} 的訂單：${STATUS[n.to].label}${r?.addedMonthly ? '，已加入月結客戶' : ''}`)
+    for (const o of list) if (o !== props.order && o.status !== n.to) await store.setStatus(o, n.to)
+    toast(`${props.order.customer_name || props.order.unit} 的訂單：${STATUS[n.to].label}${list.length > 1 ? `（合併的 ${list.length} 筆一起）` : ''}${r?.addedMonthly ? '，已加入月結客戶' : ''}`)
   } catch {
     toast('更新失敗，請再試一次')
   } finally {
@@ -211,6 +288,8 @@ async function advance() {
           {{ order.customer_name || order.unit }}
           <span v-if="store.scope === 'all' && store.communities.length > 1" class="comm">{{ store.communityName(order.community_id) || order.community }}</span>
           <span v-if="needsShip(order)" class="comm ship">需宅配</span>
+          <span v-if="merge?.valid" class="comm merged">合併列印</span>
+          <span v-if="movedTo" class="comm merged">併到 {{ md(movedTo) }} 出貨</span>
         </strong>
         <small v-if="meta === 'time'" class="num">
           {{ time(order.created_at) }}{{ place ? ` · ${place}` : '' }}
@@ -275,6 +354,18 @@ async function advance() {
             <div v-if="order.ship_slot"><dt>希望時段</dt><dd>{{ slotLabel(order.ship_slot) }}</dd></div>
           </dl>
         </section>
+        <section v-if="merge" class="merge-box" :class="{ bad: !merge.valid }" aria-label="合併列印">
+          <template v-if="merge.valid">
+            <h4>合併列印 <small>{{ md(merge.date) }} 一起出貨</small></h4>
+            <p v-for="x in mergedWith" :key="x.id" class="num">{{ x.id }}　{{ md(x.delivery_date) }}　{{ money(x.total) }}</p>
+            <p class="hint">列印時出貨單合成一張、代收合成一行；標記已出貨、已付款會一起套用。</p>
+          </template>
+          <template v-else>
+            <h4>合併已解除</h4>
+            <p class="hint">{{ merge.problem }}，現在分開列印。</p>
+          </template>
+          <button type="button" class="btn ghost" :disabled="mergeBusy" @click="unmerge">取消合併</button>
+        </section>
         <ul class="items">
           <li v-for="i in order.items" :key="i.product_id">
             <span>{{ i.name }} × {{ i.qty }}</span>
@@ -300,6 +391,9 @@ async function advance() {
         <button v-if="!shipsToOther(order)" type="button" class="btn soft print" :disabled="printing.busy" @click="printOne(customerSignOf(order), '簽收單')">
           <AppIcon name="printer" :size="16" /> 列印簽收單
         </button>
+        <button v-if="canMerge(order)" type="button" class="btn soft print" :disabled="mergeBusy" @click="openMerge">
+          <AppIcon name="copy" :size="16" /> 合併列印
+        </button>
         <div class="sub-actions">
           <button type="button" class="btn ghost" :disabled="busy" @click="openEdit">
             <AppIcon name="box" :size="16" /> 修改商品
@@ -310,6 +404,30 @@ async function advance() {
         </div>
       </div>
     </div>
+    <BottomSheet :open="mergeOpen" :title="`合併列印 ${whoOf(order)}`" @close="mergeOpen = false">
+      <p class="hint">選要跟 {{ order.id }}（{{ md(order.delivery_date) }}）一起列印的訂單。只列出同社區、付款方式和狀態相同、還沒出貨的訂單。</p>
+      <ul v-if="shownCandidates.length" class="merge-list">
+        <li v-for="x in shownCandidates" :key="x.id">
+          <label>
+            <input type="checkbox" :checked="mergePick.has(x.id)" @change="togglePick(x.id)" />
+            <span>
+              <strong>{{ whoOf(x) }}</strong><small class="num">{{ x.id }}・{{ md(x.delivery_date) }} 出貨{{ x.merge_group ? '・已在其他合併' : '' }}</small>
+              <small>{{ summary(x) }}</small>
+            </span>
+            <span class="num">{{ money(x.total) }}</span>
+          </label>
+        </li>
+      </ul>
+      <p v-else class="hint">{{ showAll ? '沒有可以合併的訂單。' : `${whoOf(order)} 沒有其他可以合併的訂單。` }}</p>
+      <button v-if="!showAll && candidates.length > shownCandidates.length" type="button" class="link-more" @click="showAll = true">
+        顯示同社區其他訂單（{{ candidates.length - shownCandidates.length }} 筆）
+      </button>
+      <template #footer>
+        <button type="button" class="btn ghost" @click="mergeOpen = false">取消</button>
+        <button type="button" class="btn primary" :disabled="!mergePick.size || mergeBusy" @click="saveMerge">{{ mergeBusy ? '合併中…' : mergePick.size ? `合併 ${mergePick.size + 1} 筆` : '請勾選訂單' }}</button>
+      </template>
+    </BottomSheet>
+
     <BottomSheet :open="methodOpen" :title="`更改付款方式 ${order.id}`" @close="methodOpen = false">
       <div class="method-list" role="radiogroup" aria-label="付款方式">
         <label v-for="m in methodOptions" :key="m.id" class="method" :class="{ on: methodPick === m.id }">
@@ -449,6 +567,76 @@ async function advance() {
   font-size: 0.72rem;
   font-weight: 500;
   vertical-align: 2px;
+}
+.comm.merged {
+  background: var(--sand-2);
+  color: var(--primary-ink);
+  font-weight: 700;
+}
+.merge-box {
+  margin-top: 10px;
+  padding: 12px;
+  border-radius: var(--radius-sm);
+  background: var(--sand-1);
+}
+.merge-box.bad {
+  background: var(--warn-bg, #fbf0dc);
+}
+.merge-box h4 {
+  margin: 0 0 6px;
+  font-size: 0.95rem;
+  color: var(--primary-ink);
+}
+.merge-box h4 small {
+  margin-left: 6px;
+  color: var(--muted);
+  font-weight: 500;
+}
+.merge-box p {
+  margin: 0 0 4px;
+  font-size: 0.9rem;
+}
+.merge-box .btn {
+  margin-top: 6px;
+}
+.merge-list {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+}
+.merge-list label {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 56px;
+  padding: 8px 2px;
+  border-bottom: 1px solid var(--line);
+  cursor: pointer;
+}
+.merge-list input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  accent-color: var(--primary);
+}
+.merge-list span:nth-child(2) {
+  flex: 1;
+  min-width: 0;
+}
+.merge-list small {
+  display: block;
+  color: var(--muted);
+  font-size: 0.82rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.link-more {
+  margin-top: 10px;
+  min-height: 44px;
+  color: var(--primary-ink);
+  font-weight: 700;
+  text-decoration: underline;
 }
 .comm.ship {
   background: var(--primary);

@@ -16,15 +16,17 @@ const props = defineProps({
   mode: { type: String, default: 'all' }, // 開啟時先勾選：all 全部｜slips 只有出貨單｜signs 只有簽收單
 })
 const emit = defineEmits(['close'])
-const { state, pickOf, placesOf, signOf, slipOf, canShowAmount, run } = usePrint()
+const { state, pickOf, placesOf, signOf, slipOf, canShowAmount, leadOf, run } = usePrint()
 const withAmount = ref(false) // 出貨單附上金額與付款狀態
 
 const pick = ref(true)
-const chosen = ref(new Set()) // 出貨單：訂單 id
+const chosen = ref(new Set()) // 出貨單：訂單 id（合併列印的用代表這組的那筆）
 const signs = ref(new Set()) // 簽收單：地點 key
 const places = computed(() => placesOf(props.orders))
 // 列出順序與印出來的順序相同（依地點，社區在前、宅配在後）
-const slipOrders = computed(() => places.value.flatMap((g) => g.orders))
+// 合併列印的整組只列一次（一張出貨單）
+const slipOrders = computed(() => places.value.flatMap((g) => g.orders.filter((o) => leadOf(o) === o.id)))
+const groupIds = (o) => props.orders.filter((x) => leadOf(x) === o.id).map((x) => x.id)
 const signPlaces = computed(() => places.value.filter((g) => !g.noSign)) // 寄給其他收件人的不用簽收單
 const result = ref(null) // { ok, text }
 watch(
@@ -36,13 +38,13 @@ watch(
     const any = props.orders.some(isOpen)
     pick.value = props.mode === 'all' && any
     withAmount.value = false
-    chosen.value = new Set(props.mode === 'signs' ? [] : props.orders.filter((o) => !any || isOpen(o)).map((o) => o.id))
+    chosen.value = new Set(props.mode === 'signs' ? [] : slipOrders.value.filter((o) => !any || isOpen(o)).map((o) => o.id))
     signs.value = new Set(props.mode === 'slips' ? [] : signPlaces.value.filter((g) => !any || g.orders.some(isOpen)).map((g) => g.key))
     result.value = null
   },
 )
-const all = computed(() => chosen.value.size === props.orders.length)
-const toggleAll = () => (chosen.value = new Set(all.value ? [] : props.orders.map((o) => o.id)))
+const all = computed(() => chosen.value.size === slipOrders.value.length)
+const toggleAll = () => (chosen.value = new Set(all.value ? [] : slipOrders.value.map((o) => o.id)))
 const allSigns = computed(() => signs.value.size === signPlaces.value.length)
 const toggleAllSigns = () => (signs.value = new Set(allSigns.value ? [] : signPlaces.value.map((g) => g.key)))
 function toggled(set, id) {
@@ -60,7 +62,7 @@ function signNote(g) {
 // 簽收單上要代收的金額
 const dueOf = (g) => {
   if (g.delivery) return ''
-  const { sum } = collectOf(g.counted)
+  const { sum } = collectOf(g.counted, leadOf)
   return sum ? `・代收 $${sum.toLocaleString('en-US')}` : ''
 }
 const name = (o) =>
@@ -110,7 +112,7 @@ async function start() {
         <span>{{ g.place }}<small class="num">{{ g.delivery ? g.orders[0].id : `${g.counted.length} 筆` }}・{{ g.qty }} 件{{ signNote(g) }}{{ dueOf(g) }}</small></span>
       </label>
       <div class="head">
-        <strong>出貨單 <small class="num">已選 {{ chosen.size }} / {{ orders.length }}</small></strong>
+        <strong>出貨單 <small class="num">已選 {{ chosen.size }} / {{ slipOrders.length }}</small></strong>
         <button type="button" class="all" @click="toggleAll">{{ all ? '全部取消' : '全選' }}</button>
       </div>
       <label class="opt amt">
@@ -119,7 +121,7 @@ async function start() {
       </label>
       <label v-for="o in slipOrders" :key="o.id" class="opt">
         <input type="checkbox" :checked="chosen.has(o.id)" @change="chosen = toggled(chosen, o.id)" />
-        <span>{{ name(o) }}<small class="num">{{ o.id }}{{ o.status === 'shipped' ? '・已出貨' : '' }}{{ withAmount && !canShowAmount(o) ? '・不印金額' : '' }}</small></span>
+        <span>{{ name(o) }}<small class="num">{{ groupIds(o).join('＋') }}{{ groupIds(o).length > 1 ? '・合併列印' : '' }}{{ o.status === 'shipped' ? '・已出貨' : '' }}{{ withAmount && !canShowAmount(o) ? '・不印金額' : '' }}</small></span>
       </label>
     </fieldset>
     <p v-if="missing.length" class="warn">出單機印不出「{{ missing.join('、') }}」，會印成 □，請手寫補上。</p>

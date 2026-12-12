@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import { fetchAllProducts, fetchCommunities, fetchOrders, fetchKinds, updateOrderStatus, saveMonthlyCustomer } from '../services/api'
 import { isoDate } from '../data/demoDb'
+import { mergeIndex } from '../utils/merge'
 
 const SCOPE_KEY = 'ffc-admin-community'
 
@@ -26,6 +27,12 @@ export const useAdminStore = defineStore('admin', () => {
   const loading = ref(false)
   const error = ref('')
   let loaded = false
+
+  // 合併列印：成立的合併組跟著較早的出貨日；mergeOf(o) 回傳這筆所在的合併組（沒有合併＝null）
+  const merges = computed(() => mergeIndex(orders.value))
+  const mergeOf = (o) => merges.value.get(o.id) || null
+  const validMerge = (o) => (mergeOf(o)?.valid ? mergeOf(o) : null)
+  const shipDate = (o) => validMerge(o)?.date || o.delivery_date
 
   // 訂單只先載入近 2 個月（上個月 1 號起）＋所有還沒結清的月結訂單（前期未結、逾期提醒要用）
   // 看更早的月份、搜尋或打開客戶明細時，再用 ensureFrom / ensureAll 補載
@@ -148,6 +155,9 @@ export const useAdminStore = defineStore('admin', () => {
     error,
     load,
     setStatus,
+    mergeOf,
+    validMerge,
+    shipDate,
     today,
     createdOn,
   }
