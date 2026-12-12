@@ -86,14 +86,29 @@ const stampLines = (blank, signed, title = '簽收蓋章') => [
   { text: signed ? `簽收日期：${signed}` : '簽收時間：   月   日   ：' },
 ]
 
-// 簽收單：一個地點一張，給櫃檯或管理室蓋章。{ place, date, orders, qty, signed }
-export const signReceipt = ({ place, date, orders, qty, signed }) => [
+// 代收貨款：一筆訂單一行（戶別 訂單編號　金額），已付款的另外列。collect：{ due, paid, sum }
+function collectLines({ due, paid, sum }) {
+  if (!due.length && !paid.length) return []
+  return [
+    rule,
+    ...strong('代收貨款'),
+    ...due.map((x) => ({ text: pad(`${x.who} ${x.id}`, usd(x.total)) })),
+    ...(due.length ? [{ text: DASH }] : []),
+    { text: pad('應收', usd(sum), LINE_W / 2), bold: true, w: 2, h: 2 },
+    ...(paid.length ? [{ text: DASH }, ...strong('已付款，不用收'), ...paid.map((x) => ({ text: `${x.who} ${x.id}` }))] : []),
+  ]
+}
+
+// 簽收單：一個地點一張，給櫃檯或管理室蓋章；有要代收的貨款一起列在蓋章處上面
+// { place, date, orders, qty, signed, collect }
+export const signReceipt = ({ place, date, orders, qty, signed, collect }) => [
   ...strong('簽收單'),
   ...large(place),
   ...normal(`${date}出貨`),
   rule,
   { text: pad('訂單', `${orders} 筆`) },
   { text: pad('共', `${qty} 件`, LINE_W / 2), bold: true, w: 2, h: 2 },
+  ...(collect ? collectLines(collect) : []),
   ...stampLines(5, signed),
 ]
 

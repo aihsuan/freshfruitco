@@ -45,6 +45,17 @@ function signedOf(orders) {
   return mdw(isoDate(new Date(Math.max(...orders.map((o) => +new Date(o.shipped_at))))))
 }
 
+// 代收貨款：櫃檯幫忙收錢用。一筆訂單一行，不合併（同一戶有兩筆就列兩行，由團主自己對）
+// 月結（月底結帳）與宅配不經過櫃檯收款，不列。回傳 { due: [{ who, id, total }], paid: [{ who, id }], sum }
+export function collectOf(orders) {
+  const list = orders
+    .filter((o) => !needsShip(o) && o.payment_method !== 'monthly')
+    .map((o) => ({ who: o.unit || o.customer_name || '未填', id: o.id, total: o.total, paid: o.payment_status === 'paid' }))
+    .sort((a, b) => a.who.localeCompare(b.who, 'zh-Hant', { numeric: true }) || a.id.localeCompare(b.id))
+  const due = list.filter((x) => !x.paid)
+  return { due, paid: list.filter((x) => x.paid), sum: due.reduce((n, x) => n + x.total, 0) }
+}
+
 export function usePrint() {
   const store = useAdminStore()
   const { toast } = useToast()
@@ -85,7 +96,7 @@ export function usePrint() {
     const signed = signedOf(g.counted)
     return g.delivery
       ? deliverySignReceipt({ contact: contactOf(o), qty: g.qty, date: md(o.delivery_date), id: o.id, signed })
-      : signReceipt({ place: g.place, date: mdw(o.delivery_date), orders: g.counted.length, qty: g.qty, signed })
+      : signReceipt({ place: g.place, date: mdw(o.delivery_date), orders: g.counted.length, qty: g.qty, signed, collect: collectOf(g.counted) })
   }
 
   const itemsOf = (o) => {

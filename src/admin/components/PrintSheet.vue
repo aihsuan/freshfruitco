@@ -2,7 +2,7 @@
 // 列印當日單據：勾選抓貨清單、簽收單與出貨單，依序送到出單機
 // 同一個地點先印簽收單、再印該地點的出貨單，撕下來就是一疊
 import { computed, ref, watch } from 'vue'
-import { isOpen, usePrint } from '../usePrint'
+import { collectOf, isOpen, usePrint } from '../usePrint'
 import { missingChars } from '../../lib/printer'
 import { needsShip } from '../../utils/shipping'
 import BottomSheet from './BottomSheet.vue'
@@ -57,6 +57,12 @@ function signNote(g) {
   if (!gone) return ''
   return gone === g.orders.length ? '・已出貨' : `（另 ${gone} 筆已出貨，不列入）`
 }
+// 簽收單上要代收的金額
+const dueOf = (g) => {
+  if (g.delivery) return ''
+  const { sum } = collectOf(g.counted)
+  return sum ? `・代收 $${sum.toLocaleString('en-US')}` : ''
+}
 const name = (o) =>
   needsShip(o)
     ? `宅配 ${o.has_recipient ? o.recipient_name : o.buyer_name}`
@@ -101,7 +107,7 @@ async function start() {
       </div>
       <label v-for="g in signPlaces" :key="g.key" class="opt">
         <input type="checkbox" :checked="signs.has(g.key)" @change="signs = toggled(signs, g.key)" />
-        <span>{{ g.place }}<small class="num">{{ g.delivery ? g.orders[0].id : `${g.counted.length} 筆` }}・{{ g.qty }} 件{{ signNote(g) }}</small></span>
+        <span>{{ g.place }}<small class="num">{{ g.delivery ? g.orders[0].id : `${g.counted.length} 筆` }}・{{ g.qty }} 件{{ signNote(g) }}{{ dueOf(g) }}</small></span>
       </label>
       <div class="head">
         <strong>出貨單 <small class="num">已選 {{ chosen.size }} / {{ orders.length }}</small></strong>
