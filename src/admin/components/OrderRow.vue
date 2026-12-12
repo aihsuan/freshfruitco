@@ -19,7 +19,7 @@ const props = defineProps({
 })
 const store = useAdminStore()
 const { toast } = useToast()
-const { state: printing, customerSignOf, slipOf, printOne } = usePrint()
+const { state: printing, customerSignOf, slipOf, canShowAmount, printOne } = usePrint()
 const open = ref(false)
 const busy = ref(false)
 
@@ -289,9 +289,13 @@ async function advance() {
         <button type="button" class="btn" :class="order.status === 'shipped' ? 'ghost' : 'primary'" :disabled="busy" @click="advance">
           {{ next[order.status].label }}
         </button>
-        <button type="button" class="btn soft print" :disabled="printing.busy" @click="printOne(slipOf(order), '出貨單')">
-          <AppIcon name="printer" :size="16" /> {{ printing.busy ? '列印中…' : '列印出貨單' }}
-        </button>
+        <div class="print print-row">
+          <button type="button" class="btn soft" :disabled="printing.busy" @click="printOne(slipOf(order), '出貨單')">
+            <AppIcon name="printer" :size="16" /> {{ printing.busy ? '列印中…' : '列印出貨單' }}
+          </button>
+          <!-- 給需要知道金額的客人；寄給別人的不印金額 -->
+          <button v-if="canShowAmount(order)" type="button" class="btn soft" :disabled="printing.busy" @click="printOne(slipOf(order, true), '含金額的出貨單')">含金額</button>
+        </div>
         <!-- 一張訂單的簽收單（例如客人提前取貨）；整個地點的在出貨日曆印。寄給其他收件人的不用簽收單 -->
         <button v-if="!shipsToOther(order)" type="button" class="btn soft print" :disabled="printing.busy" @click="printOne(customerSignOf(order), '簽收單')">
           <AppIcon name="printer" :size="16" /> 列印簽收單
@@ -365,6 +369,14 @@ async function advance() {
 <style scoped>
 .print {
   margin-top: 8px;
+}
+.print-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px;
+}
+.print-row .btn {
+  width: 100%;
 }
 .sub-actions {
   display: grid;

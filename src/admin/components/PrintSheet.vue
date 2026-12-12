@@ -16,7 +16,8 @@ const props = defineProps({
   mode: { type: String, default: 'all' }, // 開啟時先勾選：all 全部｜slips 只有出貨單｜signs 只有簽收單
 })
 const emit = defineEmits(['close'])
-const { state, pickOf, placesOf, signOf, slipOf, run } = usePrint()
+const { state, pickOf, placesOf, signOf, slipOf, canShowAmount, run } = usePrint()
+const withAmount = ref(false) // 出貨單附上金額與付款狀態
 
 const pick = ref(true)
 const chosen = ref(new Set()) // 出貨單：訂單 id
@@ -34,6 +35,7 @@ watch(
     // 預設只勾還沒出貨的；整天都出貨了就全勾（補印用）
     const any = props.orders.some(isOpen)
     pick.value = props.mode === 'all' && any
+    withAmount.value = false
     chosen.value = new Set(props.mode === 'signs' ? [] : props.orders.filter((o) => !any || isOpen(o)).map((o) => o.id))
     signs.value = new Set(props.mode === 'slips' ? [] : signPlaces.value.filter((g) => !any || g.orders.some(isOpen)).map((g) => g.key))
     result.value = null
@@ -63,7 +65,7 @@ const queue = computed(() => [
   ...(pick.value ? [{ pick: true, receipt: pickOf(props.date, props.orders.filter(isOpen), props.demand) }] : []),
   ...places.value.flatMap((g) => [
     ...(signs.value.has(g.key) ? [{ sign: g.key, receipt: signOf(g) }] : []),
-    ...g.orders.filter((o) => chosen.value.has(o.id)).map((o) => ({ id: o.id, receipt: slipOf(o) })),
+    ...g.orders.filter((o) => chosen.value.has(o.id)).map((o) => ({ id: o.id, receipt: slipOf(o, withAmount.value) })),
   ]),
 ])
 const missing = computed(() => (props.open ? missingChars(queue.value.map((q) => q.receipt)) : []))
@@ -105,9 +107,13 @@ async function start() {
         <strong>出貨單 <small class="num">已選 {{ chosen.size }} / {{ orders.length }}</small></strong>
         <button type="button" class="all" @click="toggleAll">{{ all ? '全部取消' : '全選' }}</button>
       </div>
+      <label class="opt amt">
+        <input v-model="withAmount" type="checkbox" />
+        <span><strong>附上金額與付款狀態</strong><small>給需要知道金額的客人；宅配服務寄給別人的不會印金額</small></span>
+      </label>
       <label v-for="o in slipOrders" :key="o.id" class="opt">
         <input type="checkbox" :checked="chosen.has(o.id)" @change="chosen = toggled(chosen, o.id)" />
-        <span>{{ name(o) }}<small class="num">{{ o.id }}{{ o.status === 'shipped' ? '・已出貨' : '' }}</small></span>
+        <span>{{ name(o) }}<small class="num">{{ o.id }}{{ o.status === 'shipped' ? '・已出貨' : '' }}{{ withAmount && !canShowAmount(o) ? '・不印金額' : '' }}</small></span>
       </label>
     </fieldset>
     <p v-if="missing.length" class="warn">出單機印不出「{{ missing.join('、') }}」，會印成 □，請手寫補上。</p>
@@ -145,6 +151,13 @@ async function start() {
   width: 20px;
   height: 20px;
   accent-color: var(--primary);
+}
+.opt.amt {
+  margin-bottom: 4px;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--bg);
 }
 .opt small {
   display: block;

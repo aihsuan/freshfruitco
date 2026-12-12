@@ -4,6 +4,7 @@ import { reactive } from 'vue'
 import { useAdminStore, customerKey } from '../stores/admin'
 import { fullAddress } from '../data/twDistricts'
 import { needsShip, shipsToOther, slotLabel } from '../utils/shipping'
+import { paymentLabel } from '../utils/payments'
 import { customerSignReceipt, deliverySignReceipt, pickReceipt, signReceipt, slipReceipt } from '../utils/receipt'
 import { getPrinter, missingChars, printReceipts } from '../lib/printer'
 import { isoDate } from '../data/demoDb'
@@ -103,8 +104,10 @@ export function usePrint() {
       ? signOf(placesOf([o])[0])
       : customerSignReceipt({ ...receiverOf(o), items: itemsOf(o), date: md(o.delivery_date), id: o.id, signed: signedOf([o]) })
 
-  // 一張訂單的出貨單
-  function slipOf(o) {
+  // 出貨單能不能附金額：寄給別人（收件人不是訂購人）的不印，避免收禮的人看到價格
+  const canShowAmount = (o) => !o.has_recipient
+  // 一張訂單的出貨單；withAmount：附上金額與付款狀態（給需要知道金額的客人）
+  function slipOf(o, withAmount = false) {
     const same = store.orders.filter(
       (x) =>
         x.status !== 'cancelled' &&
@@ -119,7 +122,18 @@ export function usePrint() {
       ...to,
       by: o.deliver_by,
       slot: slotLabel(o.ship_slot),
-      items: itemsOf(o),
+      items: withAmount && canShowAmount(o) ? itemsOf(o).map((i, n) => ({ ...i, price: o.items[n].price })) : itemsOf(o),
+      money:
+        withAmount && canShowAmount(o)
+          ? {
+              subtotal: o.subtotal ?? o.total - (o.shipping_fee || 0),
+              fee: o.shipping_fee || 0,
+              total: o.total,
+              label: paymentLabel(o),
+              paid: o.payment_status === 'paid',
+              monthly: o.payment_method === 'monthly',
+            }
+          : null,
       note: o.note,
       seq: same.length > 1 ? `第 ${same.findIndex((x) => x.id === o.id) + 1} 張，共 ${same.length} 張` : '',
       date: md(o.delivery_date),
@@ -149,5 +163,5 @@ export function usePrint() {
     toast(error || `已列印${label}${miss.length ? `，「${miss.join('')}」印不出來，請手寫補上` : ''}`)
   }
 
-  return { state, pickOf, placesOf, signOf, customerSignOf, slipOf, run, printOne }
+  return { state, pickOf, placesOf, signOf, customerSignOf, slipOf, canShowAmount, run, printOne }
 }

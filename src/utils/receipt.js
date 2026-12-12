@@ -26,17 +26,19 @@ export function wrap(text, width) {
   return lines
 }
 
+export const usd = (n) => `$${Number(n || 0).toLocaleString('en-US')}`
 const pad = (left, right, width = LINE_W) => left + ' '.repeat(Math.max(1, width - textWidth(left) - textWidth(right))) + right
 
 // 商品列：名稱在左、數量靠右，名稱太長往下折；規格在下一行，抓貨清單再加單價（有兩種以上就各列數量）
+// 附金額的出貨單：i.price 有值時，數量後面再加小計（x2  $640）
 function itemLines(items, lead = '') {
   const indent = ' '.repeat(textWidth(lead))
-  const nameW = LINE_W - textWidth(lead) - 5
   return items.flatMap((i, n) => {
-    const [first = '', ...more] = wrap(i.name, nameW)
+    const right = i.price != null ? `x${i.qty}  ${usd(i.price * i.qty)}` : `x${i.qty}`
+    const [first = '', ...more] = wrap(i.name, LINE_W - textWidth(lead) - textWidth(right) - 1)
     return [
       ...(n ? [{ text: DASH }] : []),
-      { text: pad(lead + first, `x${i.qty}`), bold: true },
+      { text: pad(lead + first, right), bold: true },
       ...more.map((t) => ({ text: indent + t, bold: true })),
       ...wrap(i.spec, LINE_W - textWidth(lead)).map((t) => ({ text: indent + t })),
       ...(i.prices || []).map(({ price, qty }, _, all) => {
@@ -119,9 +121,25 @@ export const customerSignReceipt = ({ place, to, name, items, date, id, signed }
   ...stampLines(4, signed, '客戶簽名'),
 ]
 
-// 出貨單：{ place, to, name, contact, by, slot, items, note, seq, date, id }；不印價格與收款方式
+// 附金額的出貨單最下面：小計、運費、總計與付款狀態。money：{ subtotal, fee, total, label, paid, monthly }
+function moneyLines({ subtotal, fee, total, label, paid, monthly }) {
+  return [
+    { text: pad('商品小計', usd(subtotal)) },
+    ...(fee ? [{ text: pad('運費', usd(fee)) }] : []),
+    { text: pad('總計', usd(total), LINE_W / 2), bold: true, w: 2, h: 2 },
+    { text: DASH },
+    ...(paid
+      ? [{ text: pad(label, '已付款'), bold: true }]
+      : monthly
+        ? [{ text: pad(label, '月底統一結帳'), bold: true }]
+        : [{ text: pad(label, '待付款'), bold: true }, { text: `應收 ${usd(total)}`, bold: true, w: 2, h: 2 }]),
+  ]
+}
+
+// 出貨單：{ place, to, name, contact, by, slot, items, note, seq, date, id, money }；預設不印價格與收款方式
+// 給需要知道金額的客人：帶 money，品項加上小計，最下面印總計與付款狀態
 // 宅配給 contact（收件人、訂購人、電話、地址），其他給 to（戶別或訂購人）與選填的 name
-export function slipReceipt({ place, to, name, contact, by, slot, items, note, seq, date, id }) {
+export function slipReceipt({ place, to, name, contact, by, slot, items, note, seq, date, id, money }) {
   return [
     ...strong(place),
     ...(contact ? contactLines(contact) : [...large(to), ...normal(name)]),
@@ -130,6 +148,7 @@ export function slipReceipt({ place, to, name, contact, by, slot, items, note, s
     rule,
     ...itemLines(items),
     rule,
+    ...(money ? [...moneyLines(money), rule] : []),
     ...(note ? wrap(`備註：${note}`, LINE_W).map((text) => ({ text, bold: true })) : []),
     { text: `共 ${items.reduce((n, i) => n + i.qty, 0)} 件${seq ? `（${seq}）` : ''}` },
     { text: `${date} 出貨 ${id}` },

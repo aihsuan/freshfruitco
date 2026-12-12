@@ -1,6 +1,6 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
-import { useAdminStore, productTotals, sumQty, sumTotal } from '../stores/admin'
+import { useAdminStore, productTotals, sumQty, sumTotal, customerKey } from '../stores/admin'
 import { isoDate } from '../data/demoDb'
 import { fullAddress } from '../data/twDistricts'
 import { useToast } from './useToast'
@@ -126,6 +126,47 @@ const detailLine = (o) => {
     : `${o.customer_name}${o.deliver_by ? `（${o.deliver_by} 前送達）` : ''}`
   return `${who}：${items}${o.note ? `（備註：${o.note}）` : ''}`
 }
+// 代收貨款清單：給櫃檯對個別客戶收錢，依子社區（或社區）分區，同一戶合併
+// 只算還沒出貨、要送到社區或辦公室的訂單；月結（月底結帳）與宅配不列
+const usd = (n) => `$${Number(n || 0).toLocaleString('en-US')}`
+function collectLines() {
+  const list = openOrders.value.filter((o) => !needsShip(o) && o.payment_method !== 'monthly')
+  if (!list.length) return []
+  const areas = new Map()
+  for (const o of list) {
+    const area = o.sub_community || store.communityName(o.community_id) || o.community
+    if (!areas.has(area)) areas.set(area, new Map())
+    const homes = areas.get(area)
+    const k = customerKey(o)
+    if (!homes.has(k)) homes.set(k, { who: o.unit || o.customer_name || '未填', due: 0, count: 0, any: 0 })
+    const h = homes.get(k)
+    h.any++
+    if (o.payment_status !== 'paid') {
+      h.due += o.total
+      h.count++
+    }
+  }
+  const byName = (a, b) => a.who.localeCompare(b.who, 'zh-Hant', { numeric: true })
+  let total = 0
+  let homesN = 0
+  const body = []
+  for (const [area, homes] of [...areas].sort((a, b) => a[0].localeCompare(b[0], 'zh-Hant'))) {
+    const all = [...homes.values()].sort(byName)
+    const due = all.filter((h) => h.due > 0)
+    const paid = all.filter((h) => !h.due)
+    const sum = due.reduce((n, h) => n + h.due, 0)
+    total += sum
+    homesN += all.length
+    body.push(
+      '',
+      `▍${area}　應收 ${usd(sum)}（${due.length} 戶）`,
+      ...due.map((h) => `${h.who}　${usd(h.due)}${h.count > 1 ? `（${h.count} 筆）` : ''}`),
+      ...(paid.length ? ['－ 已付款，不用收 －', ...paid.map((h) => h.who)] : []),
+    )
+  }
+  return ['', `【${selLabel.value} 代收貨款】共 ${homesN} 戶，應收 ${usd(total)}`, ...body]
+}
+
 // 備貨清單：複製成純文字，方便貼到 LINE 或傳給倉庫
 async function copyList() {
   if (!openOrders.value.length) return toast('這天已全部出貨，沒有要備貨的商品')
@@ -136,6 +177,7 @@ async function copyList() {
     ...demand.value.map((r) => `・${r.name}${r.spec ? `（${r.spec}）` : ''} × ${r.qty}`),
     ...(pickup.length ? ['', '【客戶明細】', ...pickup.map(detailLine)] : []),
     ...(ship.length ? ['', '【宅配】', ...ship.map(detailLine)] : []),
+    ...collectLines(),
   ]
   try {
     await navigator.clipboard.writeText(lines.join('\n'))
