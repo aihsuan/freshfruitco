@@ -8,6 +8,7 @@ import AppIcon from '../components/AppIcon.vue'
 import OrderRow from './components/OrderRow.vue'
 import PrintSheet from './components/PrintSheet.vue'
 import { collectOf, isOpen, usePrint } from './usePrint'
+import { markOrdersPaid } from '../services/api'
 import { needsShip, shipsToOther, slotLabel } from '../utils/shipping'
 
 const store = useAdminStore()
@@ -159,6 +160,43 @@ function collectLines() {
   return body.length ? ['', `【${selLabel.value} 代收貨款】共 ${count} 筆，應收 ${usd(total)}`, ...body] : []
 }
 
+// 一鍵：這天的訂單全部標記已出貨／已付款（月結是月底結帳，不標記付款）
+const bulkBusy = ref(false)
+const unpaidOrders = computed(() => dayOrders.value.filter((o) => o.payment_status !== 'paid' && o.payment_method !== 'monthly'))
+async function shipAll() {
+  const list = openOrders.value
+  if (!confirm(`把 ${selLabel.value} 還沒出貨的 ${list.length} 筆訂單全部標記「已出貨」？`)) return
+  bulkBusy.value = true
+  let done = 0
+  try {
+    for (const o of list) {
+      await store.setStatus(o, 'shipped')
+      done++
+    }
+    toast(`已標記 ${done} 筆已出貨`)
+  } catch {
+    toast(`已標記 ${done} 筆，其餘更新失敗，請再試一次`)
+  } finally {
+    bulkBusy.value = false
+  }
+}
+async function payAll() {
+  const list = unpaidOrders.value
+  const sum = list.reduce((n, o) => n + o.total, 0)
+  if (!confirm(`把 ${selLabel.value} 待付款的 ${list.length} 筆訂單（共 $${sum.toLocaleString('en-US')}）全部標記「已付款」？\n月結訂單不會標記。`)) return
+  bulkBusy.value = true
+  try {
+    await markOrdersPaid(list.map((o) => o.id))
+    const at = new Date().toISOString()
+    for (const o of list) Object.assign(o, { payment_status: 'paid', paid_at: at })
+    toast(`已標記 ${list.length} 筆已付款`)
+  } catch {
+    toast('更新失敗，請再試一次')
+  } finally {
+    bulkBusy.value = false
+  }
+}
+
 // 備貨清單：複製成純文字，方便貼到 LINE 或傳給倉庫
 async function copyList() {
   if (!openOrders.value.length) return toast('這天已全部出貨，沒有要備貨的商品')
@@ -271,10 +309,15 @@ async function copyList() {
           <button type="button" class="btn soft" aria-label="列印出貨單" @click="openPrint('slips')"><AppIcon name="printer" :size="16" /> 出貨單</button>
         </div>
       </div>
+      <div class="bulk">
+        <button type="button" class="btn soft" @click="openPrint('amount')"><AppIcon name="printer" :size="16" /> 含金額出貨單</button>
+        <button type="button" class="btn soft" :disabled="bulkBusy || !openOrders.length" @click="shipAll"><AppIcon name="check" :size="16" /> 全部已出貨</button>
+        <button type="button" class="btn soft" :disabled="bulkBusy || !unpaidOrders.length" @click="payAll"><AppIcon name="check" :size="16" /> 全部已付款</button>
+      </div>
       <template v-for="g in orderGroups" :key="g.id">
         <h3 v-if="orderGroups.length > 1" class="group num">{{ g.label }}<small>{{ g.list.length }} 筆</small></h3>
         <ul class="panel rows">
-          <OrderRow v-for="o in g.list" :key="o.id" :order="o" meta="items" />
+          <OrderRow v-for="o in g.list" :key="o.id" :order="o" meta="items" quick-merge />
         </ul>
       </template>
     </template>
@@ -283,7 +326,7 @@ async function copyList() {
     <template v-if="movedOrders.length">
       <h3 class="group num">已合併到其他天出貨<small>{{ movedOrders.length }} 筆</small></h3>
       <ul class="panel rows">
-        <OrderRow v-for="o in movedOrders" :key="o.id" :order="o" meta="items" />
+        <OrderRow v-for="o in movedOrders" :key="o.id" :order="o" meta="items" quick-merge />
       </ul>
     </template>
 
@@ -388,6 +431,12 @@ async function copyList() {
   border-color: var(--primary);
 }
 
+.bulk {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: -4px 0 12px;
+}
 .overview-head {
   display: flex;
   align-items: center;

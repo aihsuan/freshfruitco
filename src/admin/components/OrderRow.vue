@@ -17,6 +17,7 @@ import AppIcon from '../../components/AppIcon.vue'
 const props = defineProps({
   order: { type: Object, required: true },
   meta: { type: String, default: 'time' }, // time：顯示下單時間；items：顯示商品摘要
+  quickMerge: Boolean, // 出貨日曆：合併列印按鈕放在列上，不用展開
 })
 const store = useAdminStore()
 const { toast } = useToast()
@@ -281,28 +282,35 @@ async function advance() {
 
 <template>
   <li class="order" :class="{ open }">
+    <div class="line">
     <button type="button" class="summary" :aria-expanded="open" @click="open = !open">
-      <span class="who">
-        <!-- 沒有留姓名時，以戶別當主要辨識 -->
-        <strong>
-          {{ order.customer_name || order.unit }}
-          <span v-if="store.scope === 'all' && store.communities.length > 1" class="comm">{{ store.communityName(order.community_id) || order.community }}</span>
-          <span v-if="needsShip(order)" class="comm ship">需宅配</span>
-          <span v-if="merge?.valid" class="comm merged">合併列印</span>
-          <span v-if="movedTo" class="comm merged">併到 {{ md(movedTo) }} 出貨</span>
-        </strong>
-        <small v-if="meta === 'time'" class="num">
-          {{ time(order.created_at) }}{{ place ? ` · ${place}` : '' }}
-          <span v-if="payStatus === 'unpaid'" class="unpaid"> · 待付款</span>
-        </small>
-        <small v-else>
-          <span v-if="payStatus === 'unpaid'" class="unpaid">待付款 · </span>{{ place ? `${place} · ` : '' }}{{ summary(order) }}
-        </small>
-      </span>
-      <span class="amount num">{{ money(order.total) }}</span>
-      <span class="chip" :class="STATUS[order.status].tone">{{ STATUS[order.status].label }}</span>
-      <AppIcon name="chevron-down" :size="18" class="caret" />
-    </button>
+        <span class="who">
+          <!-- 沒有留姓名時，以戶別當主要辨識 -->
+          <strong>
+            {{ order.customer_name || order.unit }}
+            <span v-if="store.scope === 'all' && store.communities.length > 1" class="comm">{{ store.communityName(order.community_id) || order.community }}</span>
+            <span v-if="needsShip(order)" class="comm ship">需宅配</span>
+            <span v-if="merge?.valid" class="comm merged">合併列印</span>
+            <span v-if="movedTo" class="comm merged">併到 {{ md(movedTo) }} 出貨</span>
+          </strong>
+          <small v-if="meta === 'time'" class="num">
+            {{ time(order.created_at) }}{{ place ? ` · ${place}` : '' }}
+            <span v-if="payStatus === 'unpaid'" class="unpaid"> · 待付款</span>
+          </small>
+          <small v-else>
+            <span v-if="payStatus === 'unpaid'" class="unpaid">待付款 · </span>{{ place ? `${place} · ` : '' }}{{ summary(order) }}
+          </small>
+        </span>
+        <span class="amount num">{{ money(order.total) }}</span>
+        <span class="chip" :class="STATUS[order.status].tone">{{ STATUS[order.status].label }}</span>
+        <AppIcon name="chevron-down" :size="18" class="caret" />
+      </button>
+      <button v-if="quickMerge && canMerge(order)" type="button" class="qm" :disabled="mergeBusy" :aria-label="`合併列印 ${whoOf(order)} ${order.id}`" @click="openMerge">
+        <AppIcon name="copy" :size="16" />
+        <span>合併</span>
+      </button>
+      <span v-else-if="quickMerge" class="qm-space" aria-hidden="true" />
+    </div>
 
     <div class="detail-wrap">
       <div class="detail" :inert="!open">
@@ -391,7 +399,7 @@ async function advance() {
         <button v-if="!shipsToOther(order)" type="button" class="btn soft print" :disabled="printing.busy" @click="printOne(customerSignOf(order), '簽收單')">
           <AppIcon name="printer" :size="16" /> 列印簽收單
         </button>
-        <button v-if="canMerge(order)" type="button" class="btn soft print" :disabled="mergeBusy" @click="openMerge">
+        <button v-if="!quickMerge && canMerge(order)" type="button" class="btn soft print" :disabled="mergeBusy" @click="openMerge">
           <AppIcon name="copy" :size="16" /> 合併列印
         </button>
         <div class="sub-actions">
@@ -713,6 +721,35 @@ async function advance() {
   font-weight: 700;
   text-decoration: underline;
   text-underline-offset: 3px;
+}
+.line {
+  display: flex;
+  align-items: center;
+}
+.line .summary {
+  flex: 1;
+  min-width: 0;
+}
+.qm,
+.qm-space {
+  flex: none;
+  width: 52px;
+  margin-right: 8px;
+}
+.qm {
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  min-height: 48px;
+  padding: 6px 0;
+  border-radius: 12px;
+  background: var(--sand-1);
+  color: var(--primary-ink);
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+.qm:disabled {
+  opacity: 0.5;
 }
 .summary {
   display: grid;

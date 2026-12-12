@@ -13,7 +13,7 @@ const props = defineProps({
   label: { type: String, required: true }, // 標題上的日期
   orders: { type: Array, required: true },
   demand: { type: Array, required: true }, // 只含還沒出貨的
-  mode: { type: String, default: 'all' }, // 開啟時先勾選：all 全部｜slips 只有出貨單｜signs 只有簽收單
+  mode: { type: String, default: 'all' }, // 開啟時先勾選：all 全部｜slips 只有出貨單｜signs 只有簽收單｜amount 只有含金額的出貨單
 })
 const emit = defineEmits(['close'])
 const { state, pickOf, placesOf, signOf, slipOf, canShowAmount, leadOf, run } = usePrint()
@@ -22,6 +22,7 @@ const withAmount = ref(false) // 出貨單附上金額與付款狀態
 const pick = ref(true)
 const chosen = ref(new Set()) // 出貨單：訂單 id（合併列印的用代表這組的那筆）
 const signs = ref(new Set()) // 簽收單：地點 key
+const skip = ref(new Set()) // 簽收單不納入的訂單 id（例如已經提前送的）
 const places = computed(() => placesOf(props.orders))
 // 列出順序與印出來的順序相同（依地點，社區在前、宅配在後）
 // 合併列印的整組只列一次（一張出貨單）
@@ -37,9 +38,10 @@ watch(
     // 預設只勾還沒出貨的；整天都出貨了就全勾（補印用）
     const any = props.orders.some(isOpen)
     pick.value = props.mode === 'all' && any
-    withAmount.value = false
+    withAmount.value = props.mode === 'amount'
+    skip.value = new Set()
     chosen.value = new Set(props.mode === 'signs' ? [] : slipOrders.value.filter((o) => !any || isOpen(o)).map((o) => o.id))
-    signs.value = new Set(props.mode === 'slips' ? [] : signPlaces.value.filter((g) => !any || g.orders.some(isOpen)).map((g) => g.key))
+    signs.value = new Set(['slips', 'amount'].includes(props.mode) ? [] : signPlaces.value.map((g) => g.key))
     result.value = null
   },
 )
@@ -53,16 +55,34 @@ function toggled(set, id) {
   return s
 }
 
-// 已出貨的沒有算進簽收單時註明
-function signNote(g) {
-  const gone = g.orders.filter((o) => !isOpen(o)).length
-  if (!gone) return ''
-  return gone === g.orders.length ? '・已出貨' : `（另 ${gone} 筆已出貨，不列入）`
+// 簽收單上的戶別：一筆訂單一個（合併列印的整組一個），點一下切換要不要納入
+function homesOf(g) {
+  const map = new Map()
+  for (const o of g.orders) {
+    const k = leadOf(o)
+    if (!map.has(k)) map.set(k, { key: k, who: o.unit || o.customer_name || o.id, ids: [], shipped: true })
+    const h = map.get(k)
+    h.ids.push(o.id)
+    if (isOpen(o)) h.shipped = false
+  }
+  const list = [...map.values()]
+  // 同名的戶別（例如 7F 兩筆）加上訂單編號後 3 碼區分
+  const dup = new Set(list.filter((h, i) => list.findIndex((x) => x.who === h.who) !== i).map((h) => h.who))
+  for (const h of list) if (dup.has(h.who)) h.who += `·${h.key.slice(-3)}`
+  return list
 }
+const included = (h) => !skip.value.has(h.ids[0])
+function toggleHome(h) {
+  const s = new Set(skip.value)
+  for (const id of h.ids) if (included(h)) s.add(id)
+  else s.delete(id)
+  skip.value = s
+}
+const countedOf = (g) => g.counted.filter((o) => !skip.value.has(o.id))
 // 簽收單上要代收的金額
 const dueOf = (g) => {
   if (g.delivery) return ''
-  const { sum } = collectOf(g.counted, leadOf)
+  const { sum } = collectOf(countedOf(g), leadOf)
   return sum ? `・代收 $${sum.toLocaleString('en-US')}` : ''
 }
 const name = (o) =>
@@ -72,7 +92,7 @@ const name = (o) =>
 const queue = computed(() => [
   ...(pick.value ? [{ pick: true, receipt: pickOf(props.date, props.orders.filter(isOpen), props.demand) }] : []),
   ...places.value.flatMap((g) => [
-    ...(signs.value.has(g.key) ? [{ sign: g.key, receipt: signOf(g) }] : []),
+    ...(signs.value.has(g.key) ? [{ sign: g.key, receipt: signOf(g, skip.value) }] : []),
     ...g.orders.filter((o) => chosen.value.has(o.id)).map((o) => ({ id: o.id, receipt: slipOf(o, withAmount.value) })),
   ]),
 ])
@@ -107,10 +127,18 @@ async function start() {
         <strong>簽收單 <small class="num">已選 {{ signs.size }} / {{ signPlaces.length }}</small></strong>
         <button type="button" class="all" @click="toggleAllSigns">{{ allSigns ? '全部取消' : '全選' }}</button>
       </div>
-      <label v-for="g in signPlaces" :key="g.key" class="opt">
-        <input type="checkbox" :checked="signs.has(g.key)" @change="signs = toggled(signs, g.key)" />
-        <span>{{ g.place }}<small class="num">{{ g.delivery ? g.orders[0].id : `${g.counted.length} 筆` }}・{{ g.qty }} 件{{ signNote(g) }}{{ dueOf(g) }}</small></span>
-      </label>
+      <template v-for="g in signPlaces" :key="g.key">
+        <label class="opt">
+          <input type="checkbox" :checked="signs.has(g.key)" @change="signs = toggled(signs, g.key)" />
+          <span>{{ g.place }}<small class="num">{{ g.delivery ? g.orders[0].id : `${countedOf(g).length} 筆` }}・{{ countedOf(g).reduce((n, o) => n + o.items.reduce((m, i) => m + i.qty, 0), 0) }} 件{{ dueOf(g) }}</small></span>
+        </label>
+        <div v-if="!g.delivery && signs.has(g.key)" class="homes" role="group" :aria-label="`${g.place} 納入的戶別`">
+          <span class="homes-label">納入：</span>
+          <button v-for="h in homesOf(g)" :key="h.key" type="button" class="home" :class="{ off: !included(h) }" :aria-pressed="included(h)" @click="toggleHome(h)">
+            {{ h.who }}<small v-if="h.shipped">已出貨</small>
+          </button>
+        </div>
+      </template>
       <div class="head">
         <strong>出貨單 <small class="num">已選 {{ chosen.size }} / {{ slipOrders.length }}</small></strong>
         <button type="button" class="all" @click="toggleAll">{{ all ? '全部取消' : '全選' }}</button>
@@ -159,6 +187,40 @@ async function start() {
   width: 20px;
   height: 20px;
   accent-color: var(--primary);
+}
+.homes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 0 10px 32px;
+  border-bottom: 1px solid var(--line);
+}
+.homes-label {
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+.home {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 36px;
+  padding: 0 12px;
+  border-radius: var(--radius-pill);
+  background: var(--primary);
+  color: #fff;
+  font-weight: 700;
+  font-size: 0.9rem;
+}
+.home small {
+  font-size: 0.72rem;
+  font-weight: 500;
+  opacity: 0.85;
+}
+.home.off {
+  background: var(--sand-1);
+  color: var(--muted);
+  text-decoration: line-through;
 }
 .opt.amt {
   margin-bottom: 4px;

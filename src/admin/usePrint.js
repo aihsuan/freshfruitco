@@ -98,7 +98,7 @@ export function usePrint() {
 
   // 送達地點：有子社區就看子社區，沒有就是整個社區；宅配每張訂單各自一個
   // 宅配的排在社區後面；社區訂單寄給其他收件人的不用簽收單（noSign）
-  // 簽收單只算還沒出貨的（counted）；整個地點都出貨了就全部算，方便補印
+  // 簽收單預設納入這個地點的全部訂單（counted）；不要納入的戶別在列印視窗取消勾選
   // 回傳 [{ key, place, delivery, orders, counted, qty }]
   function placesOf(orders) {
     const map = new Map()
@@ -109,14 +109,16 @@ export function usePrint() {
       map.get(key).orders.push(o)
     }
     return [...map.values()].sort((a, b) => a.delivery - b.delivery).map((g) => {
-      const left = g.orders.filter(isOpen)
-      const counted = left.length ? left : g.orders
-      return { ...g, counted, qty: qtyOf(counted) }
+      return { ...g, counted: g.orders, qty: qtyOf(g.orders) }
     })
   }
 
-  // 一個地點的簽收單
-  function signOf(g) {
+  // 一個地點的簽收單；skip：不納入的訂單 id
+  function signOf(g, skip = new Set()) {
+    if (skip.size) {
+      const counted = g.counted.filter((x) => !skip.has(x.id))
+      g = { ...g, counted, qty: qtyOf(counted) }
+    }
     const [o] = g.orders
     const signed = signedOf(g.counted)
     return g.delivery
