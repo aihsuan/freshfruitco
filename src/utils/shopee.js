@@ -50,13 +50,20 @@ export function groupForShopee(products) {
   return { groups, problems }
 }
 
+// 蝦皮的商品描述：標題、規格、商品介紹（可留空）、固定說明
+export function descriptionOf(group, intro = '') {
+  const { title, items } = group
+  const specs = items.map((p) => (p.spec || '').trim()).filter(Boolean)
+  const spec = items.length > 1 ? specs.join('／') : specs[0] || ''
+  const head = spec ? `${title}\n規格：${spec}` : title
+  return [head, intro.trim(), SHOPEE.footer].filter(Boolean).join('\n\n')
+}
+
 // 一組（一個蝦皮商品）的資料列；imageOf(p) 回傳該商品轉好的 JPG 網址
-export function rowsOf(group, n, imageOf) {
+export function rowsOf(group, n, imageOf, intro = '') {
   const { title, items } = group
   const multi = items.length > 1
-  const specs = items.map((p) => (p.spec || '').trim()).filter(Boolean)
-  const spec = multi ? specs.join('／') : specs[0] || ''
-  const desc = `${spec ? `${title}\n規格：${spec}` : title}\n\n${SHOPEE.footer}`
+  const desc = descriptionOf(group, intro)
   const images = items.map(imageOf)
   const extra = Object.fromEntries(images.slice(1, 9).map((u, i) => [`ps_item_image_${i + 1}`, u]))
   return items.map((p) => ({

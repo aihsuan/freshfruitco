@@ -1044,6 +1044,59 @@ export async function markShopeeExported(ids) {
   return at
 }
 
+// 蝦皮範本存在後台私用空間（不公開），上傳一次之後每次匯出直接沿用；示範模式存在這台瀏覽器
+const TEMPLATE_PATH = 'shopee/template.xlsx'
+const DEMO_TEMPLATE_KEY = 'ffc-shopee-template'
+const toB64 = (buf) => {
+  let s = ''
+  const bytes = new Uint8Array(buf)
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+  return btoa(s)
+}
+const fromB64 = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)).buffer
+
+// 回傳 { buffer, savedAt } 或 null（還沒存過）
+export async function loadShopeeTemplate() {
+  if (!supabase) {
+    const raw = localStorage.getItem(DEMO_TEMPLATE_KEY)
+    if (!raw) return null
+    const { b64, at } = JSON.parse(raw)
+    return { buffer: fromB64(b64), savedAt: at }
+  }
+  const { data: files, error } = await supabase.storage.from('admin-files').list('shopee')
+  if (error) throw error
+  const meta = files.find((f) => f.name === 'template.xlsx')
+  if (!meta) return null
+  const { data, error: e2 } = await supabase.storage.from('admin-files').download(TEMPLATE_PATH)
+  if (e2) throw e2
+  return { buffer: await data.arrayBuffer(), savedAt: meta.updated_at || meta.created_at }
+}
+
+export async function saveShopeeTemplate(buffer) {
+  const at = new Date().toISOString()
+  if (!supabase) {
+    localStorage.setItem(DEMO_TEMPLATE_KEY, JSON.stringify({ b64: toB64(buffer), at }))
+    return at
+  }
+  const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
+  const { error } = await supabase.storage.from('admin-files').upload(TEMPLATE_PATH, blob, { upsert: true, contentType: blob.type })
+  if (error) throw new Error('範本儲存失敗')
+  return at
+}
+
+// 存商品介紹（蝦皮與官網共用）：[{ ids, text }]
+export async function saveIntros(list) {
+  if (!supabase) {
+    for (const { ids, text } of list) for (const p of db().products) if (ids.includes(p.id)) p.web_description = text
+    save()
+    return
+  }
+  for (const { ids, text } of list) {
+    const { error } = await supabase.from('products').update({ web_description: text }).in('id', ids)
+    if (error) throw error
+  }
+}
+
 // 匯入官網後回來記錄：官網商品 id、匯入時間、官網用的商品介紹（下次匯出直接帶入）
 export async function markWebExported(ids, webProductId, description) {
   if (!ids.length) return

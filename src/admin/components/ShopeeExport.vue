@@ -3,8 +3,8 @@
 import { computed, ref, watch } from 'vue'
 import { useAdminStore } from '../../stores/admin'
 import { readTemplate, fillTemplate } from '../../lib/shopeeXlsx'
-import { groupForShopee, rowsOf, SHOPEE } from '../../utils/shopee'
-import { shopeeImage, markShopeeExported } from '../../services/api'
+import { groupForShopee, rowsOf, descriptionOf, SHOPEE } from '../../utils/shopee'
+import { shopeeImage, markShopeeExported, loadShopeeTemplate, saveShopeeTemplate, saveIntros } from '../../services/api'
 import { useToast } from '../useToast'
 import BottomSheet from './BottomSheet.vue'
 
@@ -13,8 +13,10 @@ const emit = defineEmits(['close'])
 const store = useAdminStore()
 const { toast } = useToast()
 
-const template = ref(null) // { name, buffer, channels }
+const template = ref(null) // { buffer, channels, savedAt }
 const templateError = ref('')
+const templateLoading = ref(false)
+const replacing = ref(false) // 已有範本時按「重新上傳」才顯示選檔
 const picked = ref(new Set())
 const onlyNew = ref(true)
 const busy = ref('')
@@ -26,9 +28,35 @@ watch(
     if (!v || busy.value) return
     picked.value = new Set()
     done.value = null
+    intros.value = {}
+    editing.value = new Set()
+    replacing.value = false
+    if (!template.value) loadSaved()
   },
 )
 
+function parse(buffer) {
+  const { channels } = readTemplate(buffer)
+  if (!channels.some((c) => c.label === SHOPEE.channel))
+    throw new Error(`範本裡沒有「${SHOPEE.channel}」，請先在蝦皮賣場開啟這個配送方式，再重新下載範本`)
+  return channels
+}
+
+// 打開時讀取之前存的範本
+async function loadSaved() {
+  templateLoading.value = true
+  templateError.value = ''
+  try {
+    const saved = await loadShopeeTemplate()
+    if (saved) template.value = { ...saved, channels: parse(saved.buffer) }
+  } catch (err) {
+    templateError.value = `已儲存的範本讀取失敗：${err.message}，請重新上傳`
+  } finally {
+    templateLoading.value = false
+  }
+}
+
+// 第一次或蝦皮改版時：選新的範本 → 檢查 → 存起來，之後固定用這份
 async function chooseTemplate(e) {
   const file = e.target.files?.[0]
   e.target.value = ''
@@ -36,15 +64,29 @@ async function chooseTemplate(e) {
   templateError.value = ''
   try {
     const buffer = await file.arrayBuffer()
-    const { channels } = readTemplate(buffer)
-    if (!channels.some((c) => c.label === SHOPEE.channel))
-      throw new Error(`範本裡沒有「${SHOPEE.channel}」，請先在蝦皮賣場開啟這個配送方式，再重新下載範本`)
-    template.value = { name: file.name, buffer, channels }
+    const channels = parse(buffer)
+    const savedAt = await saveShopeeTemplate(buffer)
+    template.value = { buffer, channels, savedAt }
+    replacing.value = false
+    toast('範本已儲存，之後匯出會直接使用')
   } catch (err) {
-    template.value = null
     templateError.value = err.message
   }
 }
+
+// 商品介紹（蝦皮和官網共用）：依商品名稱分組編輯，產生檔案時存回後台
+const intros = ref({}) // name → 文字
+const editing = ref(new Set())
+const introOf = (g) => intros.value[g.name] ?? (g.items.find((p) => p.web_description)?.web_description || '')
+function toggleEdit(g) {
+  const s = new Set(editing.value)
+  if (!s.delete(g.name)) {
+    s.add(g.name)
+    if (intros.value[g.name] === undefined) intros.value = { ...intros.value, [g.name]: introOf(g) }
+  }
+  editing.value = s
+}
+const len = (s) => [...s].length
 
 const fmt = (iso) => {
   const d = new Date(iso)
@@ -83,7 +125,7 @@ async function generate() {
       urls.set(p.id, await shopeeImage(p))
     }
     const on = Object.fromEntries(template.value.channels.map((c) => [c.label, c.label === SHOPEE.channel ? '開啟' : '關閉']))
-    const rows = groups.flatMap((g, i) => rowsOf(g, i + 1, (p) => urls.get(p.id))).map((r) => ({ ...r, channels: on }))
+    const rows = groups.flatMap((g, i) => rowsOf(g, i + 1, (p) => urls.get(p.id), introOf(g))).map((r) => ({ ...r, channels: on }))
     const bytes = fillTemplate(template.value.buffer, rows)
     const d = new Date()
     const file = `蝦皮批次上架_${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}.xlsx`
@@ -95,6 +137,14 @@ async function generate() {
     a.click()
     a.remove()
     setTimeout(() => URL.revokeObjectURL(a.href), 2000)
+    // 有改過的介紹存回後台，下次（蝦皮或官網）直接帶入
+    const changed = groups
+      .filter((g) => intros.value[g.name] !== undefined)
+      .map((g) => ({ ids: g.items.map((p) => p.id), text: intros.value[g.name].trim() }))
+    if (changed.length) {
+      await saveIntros(changed)
+      for (const { ids, text } of changed) for (const p of store.products) if (ids.includes(p.id)) p.web_description = text
+    }
     done.value = { file, ids: items.map((p) => p.id), count: groups.length }
   } catch (err) {
     toast(err.message || '產生失敗，請再試一次')
@@ -123,14 +173,24 @@ async function markDone() {
 <template>
   <BottomSheet :open="open" title="匯出蝦皮批次上架檔" @close="emit('close')">
     <section class="step">
-      <h4>1. 選擇從蝦皮下載的範本</h4>
-      <label class="btn soft file">
-        <input type="file" accept=".xlsx" class="sr-only" @change="chooseTemplate" />
-        {{ template ? '換一個範本' : '選擇範本檔（.xlsx）' }}
-      </label>
-      <p v-if="template" class="ok">已選擇：{{ template.name }}</p>
+      <h4>1. 蝦皮範本</h4>
+      <p v-if="templateLoading" class="hint">讀取已儲存的範本…</p>
+      <template v-else-if="template && !replacing">
+        <div class="saved">
+          <span class="ok">✓ 使用已儲存的範本（{{ fmt(template.savedAt) }} 上傳）</span>
+          <button type="button" class="btn ghost sm" @click="replacing = true">重新上傳</button>
+        </div>
+        <p class="hint">蝦皮改了範本格式（上傳時出現欄位錯誤）時，再重新下載並上傳一次。</p>
+      </template>
+      <template v-else>
+        <label class="btn soft file">
+          <input type="file" accept=".xlsx" class="sr-only" @change="chooseTemplate" />
+          選擇範本檔（.xlsx）
+        </label>
+        <button v-if="template" type="button" class="btn ghost sm" @click="replacing = false">取消</button>
+        <p class="hint">蝦皮賣家中心 → 商品 → 批次上架 → 下載「基本模板」。上傳一次之後就會存起來，以後匯出不用再選。</p>
+      </template>
       <p v-if="templateError" class="bad" role="alert">{{ templateError }}</p>
-      <p class="hint">蝦皮賣家中心 → 商品 → 批次上架 → 下載「基本模板」。每次匯出前建議重新下載最新的範本。</p>
     </section>
 
     <section class="step">
@@ -157,6 +217,24 @@ async function markDone() {
     <section v-if="picked.size" class="step">
       <h4>3. 確認</h4>
       <p class="num">{{ picked.size }} 個商品 → 蝦皮 {{ check.groups.length }} 個商品（同名的合成一個，後台的規格變成蝦皮的規格選項）</p>
+      <ul class="glist">
+        <li v-for="g in check.groups" :key="g.name">
+          <div class="ghead">
+            <span class="gname">{{ g.name }}<small v-if="introOf(g)"> · 已寫介紹</small></span>
+            <button type="button" class="btn ghost sm" :aria-expanded="editing.has(g.name)" @click="toggleEdit(g)">
+              {{ editing.has(g.name) ? '收起' : '編輯內容' }}
+            </button>
+          </div>
+          <div v-if="editing.has(g.name)" class="editor">
+            <label :for="`intro-${g.name}`">商品介紹 <small>（蝦皮和官網共用，產生檔案時存起來）</small></label>
+            <textarea :id="`intro-${g.name}`" v-model="intros[g.name]" class="input" rows="5" placeholder="產地、口感、保存方式…" />
+            <details>
+              <summary>預覽蝦皮描述（{{ len(descriptionOf(g, intros[g.name] || '')) }} 字）</summary>
+              <pre>{{ descriptionOf(g, intros[g.name] || '') }}</pre>
+            </details>
+          </div>
+        </li>
+      </ul>
       <div v-if="check.problems.length" class="box bad-box">
         <strong>以下不會放進檔案，請先修正：</strong>
         <p v-for="x in check.problems" :key="x.name">・{{ x.name }}：{{ x.reason }}</p>
@@ -179,7 +257,7 @@ async function markDone() {
     <template #footer>
       <button type="button" class="btn ghost" @click="emit('close')">關閉</button>
       <button type="button" class="btn primary grow" :disabled="!!busy || !template || !check.groups.length" @click="generate">
-        {{ busy || (template ? `產生 xlsx（${check.groups.length} 個商品）` : '請先選擇範本') }}
+        {{ busy || (template ? `產生 xlsx（${check.groups.length} 個商品）` : '請先上傳範本') }}
       </button>
     </template>
   </BottomSheet>
@@ -297,5 +375,74 @@ async function markDone() {
 }
 .grow {
   flex: 1;
+}
+.saved {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.sm {
+  min-height: 36px;
+  padding: 0 12px;
+  font-size: 0.88rem;
+}
+.glist {
+  list-style: none;
+  margin: 8px 0;
+  padding: 0;
+  border-top: 1px solid var(--line);
+}
+.glist li {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+.ghead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.gname {
+  min-width: 0;
+  font-weight: 600;
+}
+.gname small {
+  color: var(--muted);
+  font-weight: 400;
+}
+.editor {
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+}
+.editor label {
+  font-size: 0.88rem;
+  font-weight: 600;
+}
+.editor label small {
+  color: var(--muted);
+  font-weight: 400;
+}
+.editor textarea {
+  resize: vertical;
+  min-height: 96px;
+  line-height: 1.5;
+}
+.editor summary {
+  color: var(--ink-soft);
+  font-size: 0.88rem;
+  cursor: pointer;
+}
+.editor pre {
+  margin: 6px 0 0;
+  padding: 10px;
+  border-radius: var(--radius-sm);
+  background: var(--sand-1);
+  font: inherit;
+  font-size: 0.84rem;
+  line-height: 1.5;
+  white-space: pre-wrap;
 }
 </style>
