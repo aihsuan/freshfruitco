@@ -1044,6 +1044,20 @@ export async function markShopeeExported(ids) {
   return at
 }
 
+// 匯入官網後回來記錄：官網商品 id、匯入時間、官網用的商品介紹（下次匯出直接帶入）
+export async function markWebExported(ids, webProductId, description) {
+  if (!ids.length) return
+  const patch = { web_exported_at: new Date().toISOString(), web_product_id: webProductId, web_description: description }
+  if (!supabase) {
+    for (const p of db().products) if (ids.includes(p.id)) Object.assign(p, patch)
+    save()
+    return patch
+  }
+  const { error } = await supabase.from('products').update(patch).in('id', ids)
+  if (error) throw error
+  return patch
+}
+
 export async function markOrdersPaid(ids) {
   if (!ids.length) return
   const paid_at = new Date().toISOString()
