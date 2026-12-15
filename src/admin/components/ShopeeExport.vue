@@ -3,7 +3,7 @@
 import { computed, ref, watch } from 'vue'
 import { useAdminStore } from '../../stores/admin'
 import { readTemplate, fillTemplate } from '../../lib/shopeeXlsx'
-import { groupForShopee, rowsOf, descriptionOf, SHOPEE } from '../../utils/shopee'
+import { groupForShopee, rowsOf, SHOPEE } from '../../utils/shopee'
 import { shopeeImage, markShopeeExported, loadShopeeTemplate, saveShopeeTemplate, saveIntros } from '../../services/api'
 import { useToast } from '../useToast'
 import BottomSheet from './BottomSheet.vue'
@@ -28,8 +28,7 @@ watch(
     if (!v || busy.value) return
     picked.value = new Set()
     done.value = null
-    intros.value = {}
-    editing.value = new Set()
+    editing.value = null
     replacing.value = false
     if (!template.value) loadSaved()
   },
@@ -74,19 +73,31 @@ async function chooseTemplate(e) {
   }
 }
 
-// 商品介紹（蝦皮和官網共用）：依商品名稱分組編輯，產生檔案時存回後台
-const intros = ref({}) // name → 文字
-const editing = ref(new Set())
-const introOf = (g) => intros.value[g.name] ?? (g.items.find((p) => p.web_description)?.web_description || '')
-function toggleEdit(g) {
-  const s = new Set(editing.value)
-  if (!s.delete(g.name)) {
-    s.add(g.name)
-    if (intros.value[g.name] === undefined) intros.value = { ...intros.value, [g.name]: introOf(g) }
-  }
-  editing.value = s
+// 商品介紹（蝦皮和官網共用，同名商品共用一段）：在清單上按「編輯內容」跳出視窗填寫，按儲存就存回後台
+const introOf = (g) => g.items.find((p) => p.web_description)?.web_description || ''
+const hasIntro = (p) => store.products.some((x) => x.name.trim() === p.name.trim() && x.web_description)
+const editing = ref(null) // { name, text }
+const savingIntro = ref(false)
+function openEdit(p) {
+  const name = p.name.trim()
+  const text = store.products.find((x) => x.name.trim() === name && x.web_description)?.web_description || ''
+  editing.value = { name, text }
 }
-const len = (s) => [...s].length
+async function saveIntro() {
+  const { name, text } = editing.value
+  const ids = store.products.filter((x) => x.name.trim() === name).map((x) => x.id)
+  savingIntro.value = true
+  try {
+    await saveIntros([{ ids, text: text.trim() }])
+    for (const x of store.products) if (ids.includes(x.id)) x.web_description = text.trim()
+    editing.value = null
+    toast('已儲存商品介紹')
+  } catch {
+    toast('儲存失敗，請再試一次')
+  } finally {
+    savingIntro.value = false
+  }
+}
 
 const fmt = (iso) => {
   const d = new Date(iso)
@@ -137,14 +148,6 @@ async function generate() {
     a.click()
     a.remove()
     setTimeout(() => URL.revokeObjectURL(a.href), 2000)
-    // 有改過的介紹存回後台，下次（蝦皮或官網）直接帶入
-    const changed = groups
-      .filter((g) => intros.value[g.name] !== undefined)
-      .map((g) => ({ ids: g.items.map((p) => p.id), text: intros.value[g.name].trim() }))
-    if (changed.length) {
-      await saveIntros(changed)
-      for (const { ids, text } of changed) for (const p of store.products) if (ids.includes(p.id)) p.web_description = text
-    }
     done.value = { file, ids: items.map((p) => p.id), count: groups.length }
   } catch (err) {
     toast(err.message || '產生失敗，請再試一次')
@@ -205,10 +208,11 @@ async function markDone() {
             <img :src="p.image_url" alt="" width="44" height="44" loading="lazy" />
             <span class="pinfo">
               <strong>{{ p.name }}</strong>
-              <small>{{ p.spec || '未填規格' }}<template v-if="p.shopee_exported_at"> · {{ fmt(p.shopee_exported_at) }} 已匯出</template></small>
+              <small>{{ p.spec || '未填規格' }}<template v-if="hasIntro(p)"> · 已寫介紹</template><template v-if="p.shopee_exported_at"> · {{ fmt(p.shopee_exported_at) }} 已匯出</template></small>
             </span>
-            <span class="num price" :class="{ miss: !p.shopee_price }">{{ p.shopee_price ? `$${p.shopee_price.toLocaleString('en-US')}` : '未填蝦皮價' }}</span>
           </label>
+          <button type="button" class="btn ghost sm edit" :aria-label="`編輯「${p.name}」的內容`" @click="openEdit(p)">編輯內容</button>
+          <span class="num price" :class="{ miss: !p.shopee_price }">{{ p.shopee_price ? `$${p.shopee_price.toLocaleString('en-US')}` : '未填蝦皮價' }}</span>
         </li>
       </ul>
       <p v-else class="hint">{{ onlyNew ? '上架中的商品都匯出過了。' : '沒有上架中的商品。' }}</p>
@@ -217,24 +221,6 @@ async function markDone() {
     <section v-if="picked.size" class="step">
       <h4>3. 確認</h4>
       <p class="num">{{ picked.size }} 個商品 → 蝦皮 {{ check.groups.length }} 個商品（同名的合成一個，後台的規格變成蝦皮的規格選項）</p>
-      <ul class="glist">
-        <li v-for="g in check.groups" :key="g.name">
-          <div class="ghead">
-            <span class="gname">{{ g.name }}<small v-if="introOf(g)"> · 已寫介紹</small></span>
-            <button type="button" class="btn ghost sm" :aria-expanded="editing.has(g.name)" @click="toggleEdit(g)">
-              {{ editing.has(g.name) ? '收起' : '編輯內容' }}
-            </button>
-          </div>
-          <div v-if="editing.has(g.name)" class="editor">
-            <label :for="`intro-${g.name}`">商品介紹 <small>（蝦皮和官網共用，產生檔案時存起來）</small></label>
-            <textarea :id="`intro-${g.name}`" v-model="intros[g.name]" class="input" rows="5" placeholder="產地、口感、保存方式…" />
-            <details>
-              <summary>預覽蝦皮描述（{{ len(descriptionOf(g, intros[g.name] || '')) }} 字）</summary>
-              <pre>{{ descriptionOf(g, intros[g.name] || '') }}</pre>
-            </details>
-          </div>
-        </li>
-      </ul>
       <div v-if="check.problems.length" class="box bad-box">
         <strong>以下不會放進檔案，請先修正：</strong>
         <p v-for="x in check.problems" :key="x.name">・{{ x.name }}：{{ x.reason }}</p>
@@ -259,6 +245,18 @@ async function markDone() {
       <button type="button" class="btn primary grow" :disabled="!!busy || !template || !check.groups.length" @click="generate">
         {{ busy || (template ? `產生 xlsx（${check.groups.length} 個商品）` : '請先上傳範本') }}
       </button>
+    </template>
+  </BottomSheet>
+
+  <BottomSheet :open="!!editing" :title="editing ? `編輯內容：${editing.name}` : '編輯內容'" @close="editing = null">
+    <div v-if="editing" class="editor">
+      <label for="shopee-intro">商品介紹</label>
+      <textarea id="shopee-intro" v-model="editing.text" class="input" rows="8" placeholder="產地、口感、保存方式…" />
+      <p class="hint">同名商品共用這段介紹，蝦皮和官網也共用。會放在蝦皮描述的規格下面、退換貨說明上面。</p>
+    </div>
+    <template #footer>
+      <button type="button" class="btn ghost" @click="editing = null">取消</button>
+      <button type="button" class="btn primary grow" :disabled="savingIntro" @click="saveIntro">{{ savingIntro ? '儲存中…' : '儲存' }}</button>
     </template>
   </BottomSheet>
 </template>
@@ -320,14 +318,25 @@ async function markDone() {
   overflow-y: auto;
   border-top: 1px solid var(--line);
 }
-.plist label {
+.plist li {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   min-height: 60px;
   padding: 6px 2px;
   border-bottom: 1px solid var(--line);
+}
+.plist label {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
   cursor: pointer;
+}
+.edit {
+  flex: none;
+  white-space: nowrap;
 }
 .plist img {
   flex: none;
@@ -388,61 +397,17 @@ async function markDone() {
   padding: 0 12px;
   font-size: 0.88rem;
 }
-.glist {
-  list-style: none;
-  margin: 8px 0;
-  padding: 0;
-  border-top: 1px solid var(--line);
-}
-.glist li {
-  padding: 8px 0;
-  border-bottom: 1px solid var(--line);
-}
-.ghead {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-.gname {
-  min-width: 0;
-  font-weight: 600;
-}
-.gname small {
-  color: var(--muted);
-  font-weight: 400;
-}
 .editor {
   display: grid;
   gap: 6px;
-  margin-top: 8px;
 }
 .editor label {
   font-size: 0.88rem;
   font-weight: 600;
 }
-.editor label small {
-  color: var(--muted);
-  font-weight: 400;
-}
 .editor textarea {
   resize: vertical;
-  min-height: 96px;
+  min-height: 160px;
   line-height: 1.5;
-}
-.editor summary {
-  color: var(--ink-soft);
-  font-size: 0.88rem;
-  cursor: pointer;
-}
-.editor pre {
-  margin: 6px 0 0;
-  padding: 10px;
-  border-radius: var(--radius-sm);
-  background: var(--sand-1);
-  font: inherit;
-  font-size: 0.84rem;
-  line-height: 1.5;
-  white-space: pre-wrap;
 }
 </style>

@@ -1,3 +1,8 @@
+<script>
+// 目前開著的面板（後開的在最後）。面板可以疊在另一個面板上（例如匯出蝦皮裡的編輯內容）
+const stack = []
+</script>
+
 <script setup>
 // 手機：由下往上滑出的面板；寬螢幕：置中對話框
 import { nextTick, onBeforeUnmount, ref, watch } from 'vue'
@@ -8,8 +13,16 @@ const emit = defineEmits(['close'])
 const panel = ref(null)
 let lastFocus = null
 
+const me = {}
+// Esc 只關最上面那個；全部關掉才恢復頁面捲動
 function onKey(e) {
-  if (e.key === 'Escape') emit('close')
+  if (e.key === 'Escape' && stack[stack.length - 1] === me) emit('close')
+}
+function leave() {
+  const i = stack.indexOf(me)
+  if (i < 0) return
+  stack.splice(i, 1)
+  if (!stack.length) document.body.style.overflow = ''
 }
 
 watch(
@@ -18,19 +31,20 @@ watch(
     if (v) {
       lastFocus = document.activeElement
       document.addEventListener('keydown', onKey)
+      if (!stack.includes(me)) stack.push(me)
       document.body.style.overflow = 'hidden'
       await nextTick()
       panel.value?.querySelector('input:not([type=file]), select, textarea')?.focus({ preventScroll: true })
     } else {
       document.removeEventListener('keydown', onKey)
-      document.body.style.overflow = ''
+      leave()
       lastFocus?.focus?.({ preventScroll: true })
     }
   },
 )
 onBeforeUnmount(() => {
   document.removeEventListener('keydown', onKey)
-  document.body.style.overflow = ''
+  leave()
 })
 </script>
 
