@@ -1001,6 +1001,49 @@ export async function setMergeGroup(ids, group) {
   if (error) throw error
 }
 
+/* =====================================================================
+   蝦皮批次上架
+   ===================================================================== */
+// 商品圖轉成蝦皮收的 JPG（正方形、2MB 以內），存到 media/shopee/ 並回傳網址；示範模式直接用原圖
+export async function shopeeImage(product) {
+  if (!supabase) return product.image_url
+  const res = await fetch(product.image_url)
+  if (!res.ok) throw new Error(`「${product.name}」的商品圖讀取失敗`)
+  const bmp = await createImageBitmap(await res.blob())
+  const side = Math.min(bmp.width, bmp.height)
+  const size = Math.min(side, 1200)
+  const canvas = document.createElement('canvas')
+  canvas.width = canvas.height = size
+  const ctx = canvas.getContext('2d')
+  ctx.fillStyle = '#fff'
+  ctx.fillRect(0, 0, size, size)
+  ctx.drawImage(bmp, (bmp.width - side) / 2, (bmp.height - side) / 2, side, side, 0, 0, size, size)
+  let blob = null
+  for (const q of [0.9, 0.8, 0.7, 0.6]) {
+    blob = await new Promise((r) => canvas.toBlob(r, 'image/jpeg', q))
+    if (blob.size < 1.9 * 1024 * 1024) break
+  }
+  // 每次用新檔名（覆蓋舊檔需要額外權限，蝦皮也可能快取舊圖）
+  const path = `shopee/${product.id}-${Date.now()}.jpg`
+  const { error } = await supabase.storage.from('media').upload(path, blob, { contentType: 'image/jpeg' })
+  if (error) throw new Error(`「${product.name}」的圖片上傳失敗`)
+  return supabase.storage.from('media').getPublicUrl(path).data.publicUrl
+}
+
+// 標記商品已匯出到蝦皮範本
+export async function markShopeeExported(ids) {
+  if (!ids.length) return
+  const at = new Date().toISOString()
+  if (!supabase) {
+    for (const p of db().products) if (ids.includes(p.id)) p.shopee_exported_at = at
+    save()
+    return at
+  }
+  const { error } = await supabase.from('products').update({ shopee_exported_at: at }).in('id', ids)
+  if (error) throw error
+  return at
+}
+
 export async function markOrdersPaid(ids) {
   if (!ids.length) return
   const paid_at = new Date().toISOString()

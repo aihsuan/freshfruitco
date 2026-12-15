@@ -8,6 +8,7 @@ import { useToast } from './useToast'
 import AppIcon from '../components/AppIcon.vue'
 import BottomSheet from './components/BottomSheet.vue'
 import ImageUpload from './components/ImageUpload.vue'
+import ShopeeExport from './components/ShopeeExport.vue'
 import KindManager from './components/KindManager.vue'
 import { guessKind } from '../utils/kinds'
 
@@ -25,6 +26,7 @@ const FILTERS = {
   all: () => true,
   on: (p) => p.is_active,
   off: (p) => !p.is_active,
+  noShopee: (p) => p.is_active && !p.shopee_exported_at,
   shown: (p) => p.is_active && visibleHere(p),
   hidden: (p) => p.is_active && !visibleHere(p),
 }
@@ -36,6 +38,7 @@ const filterGroups = computed(() => [
     { id: 'on', l: '上架中' },
     { id: 'off', l: '已下架' },
   ],
+  [{ id: 'noShopee', l: '未匯出蝦皮' }],
   ...(store.scope === 'all'
     ? []
     : [
@@ -92,6 +95,7 @@ const usage = computed(() => {
 
 /* 種類：依商品名稱自動帶入；手動選過就不再自動改 */
 const kindOpen = ref(false)
+const shopeeOpen = ref(false) // 匯出蝦皮批次上架檔
 const kindLabel = computed(() => Object.fromEntries(store.kinds.map((k) => [k.id, k.name])))
 const kindTouched = ref(false)
 const addingKind = ref(false)
@@ -423,6 +427,7 @@ async function remove() {
       <div class="head-actions">
         <button type="button" class="btn ghost" @click="catOpen = true">分類</button>
         <button type="button" class="btn ghost" @click="kindOpen = true">種類</button>
+        <button type="button" class="btn ghost" @click="shopeeOpen = true">匯出蝦皮</button>
         <button type="button" class="btn primary" @click="openForm()">
           <AppIcon name="plus" :size="18" /> 新增商品
         </button>
@@ -458,7 +463,7 @@ async function remove() {
           <img :src="p.image_url" :alt="''" width="64" height="64" loading="lazy" />
           <span class="info">
             <strong>{{ p.name }}</strong>
-            <small>{{ catLabel[p.category] || '未分類' }} · {{ kindLabel[p.kind] || '未設種類' }} · {{ p.spec || '未填規格' }}</small>
+            <small>{{ catLabel[p.category] || '未分類' }} · {{ kindLabel[p.kind] || '未設種類' }} · {{ p.spec || '未填規格' }}<template v-if="p.shopee_exported_at"> · 已匯出蝦皮</template></small>
             <span class="price-row">
               <span class="price serif num">${{ priceIn(p).toLocaleString('zh-TW') }}</span>
               <span v-if="margin(priceIn(p), p.cost)" class="m-badge num" :class="tone(margin(priceIn(p), p.cost))">
@@ -611,6 +616,8 @@ async function remove() {
         </button>
       </template>
     </BottomSheet>
+
+    <ShopeeExport :open="shopeeOpen" @close="shopeeOpen = false" />
 
     <BottomSheet :open="kindOpen" title="商品種類" @close="kindOpen = false">
       <KindManager />
