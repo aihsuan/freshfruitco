@@ -41,6 +41,8 @@ export function draftsOf(products) {
     description: items.find((p) => p.web_description)?.web_description || '',
     collections: [],
     temp: '冷藏',
+    slug: '', // 留空自動用名稱產生
+    sku: '', // 留空自動產生
     items: items.map((p) => ({
       id: p.id,
       image_url: p.image_url,
@@ -52,6 +54,9 @@ export function draftsOf(products) {
 }
 
 const posInt = (v) => /^\d+$/.test(String(v).trim()) && Number(v) > 0
+// 自己填的網址代稱：小寫英數、中文，用 - 連接
+export const validSlug = (s) => /^[a-z0-9\u4e00-\u9fff]+(-[a-z0-9\u4e00-\u9fff]+)*$/.test(s)
+export const validSku = (s) => /^[A-Za-z0-9._-]{1,40}$/.test(s)
 
 // 一組草稿的問題（空陣列＝可以匯入）
 export function problemsOf(d) {
@@ -60,6 +65,10 @@ export function problemsOf(d) {
   if (!d.collections.length) bad.push('請選至少一個商品系列')
   if (d.items.some((i) => !i.image_url)) bad.push('有規格沒有商品圖')
   if (d.items.some((i) => !posInt(i.price))) bad.push('請填官網售價（正整數）')
+  const slug = d.slug.trim()
+  if (slug && !validSlug(slug)) bad.push('網址代稱只能用小寫英文、數字、中文，並用 - 連接（例如 japan-persimmon）')
+  const sku = d.sku.trim()
+  if (sku && !validSku(sku)) bad.push('SKU 只能用英文、數字和 - _ .，最多 40 字')
   if (d.items.length > 1) {
     const labels = d.items.map((i) => i.label.trim())
     if (labels.some((l) => !l)) bad.push('同名商品的規格名稱不能空白')
@@ -79,6 +88,6 @@ export function productFields(d) {
     spec: single ? d.items[0].label.trim() || null : null,
     delivery_temp: d.temp,
     tags: [...d.collections],
-    is_active: false, // 先當草稿，到官網補好出貨日期、SEO 再上架
+    is_active: true, // 匯入後直接上架；出貨日期、SEO 到官網補
   }
 }

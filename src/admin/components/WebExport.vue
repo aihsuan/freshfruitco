@@ -1,5 +1,5 @@
 <script setup>
-// 匯入官網：登入官網員工帳號 → 勾選商品 → 補商品介紹、價格、商品系列 → 直接建立成官網的草稿商品
+// 匯入官網：登入官網員工帳號 → 勾選商品 → 補商品介紹、價格、商品系列 → 直接建立成官網商品（上架）
 import { computed, ref, watch } from 'vue'
 import { useAdminStore } from '../../stores/admin'
 import { draftsOf, problemsOf, ringoEditUrl, RINGO } from '../../utils/ringo'
@@ -84,7 +84,7 @@ watch(picked, (ids) => {
     const prev = old.get(d.key)
     if (!prev) return d
     const prevItems = new Map(prev.items.map((i) => [i.id, i]))
-    return { ...d, name: prev.name, description: prev.description, collections: prev.collections, temp: prev.temp, items: d.items.map((i) => prevItems.get(i.id) || i) }
+    return { ...d, name: prev.name, description: prev.description, collections: prev.collections, temp: prev.temp, slug: prev.slug, sku: prev.sku, items: d.items.map((i) => prevItems.get(i.id) || i) }
   })
 })
 const checks = computed(() => new Map(drafts.value.map((d) => [d.key, problemsOf(d)])))
@@ -175,6 +175,16 @@ async function run() {
             <label :for="`n-${d.key}`">商品名稱</label>
             <input :id="`n-${d.key}`" v-model="d.name" class="input" maxlength="80" />
           </div>
+          <div class="two">
+            <div class="row">
+              <label :for="`s-${d.key}`">網址代稱 <small>（留空自動產生）</small></label>
+              <input :id="`s-${d.key}`" v-model="d.slug" class="input" placeholder="例如 japan-persimmon" autocapitalize="off" spellcheck="false" maxlength="80" />
+            </div>
+            <div class="row">
+              <label :for="`k-${d.key}`">SKU <small>（留空自動產生）</small></label>
+              <input :id="`k-${d.key}`" v-model="d.sku" class="input" placeholder="例如 JP-PERSIMMON-6" autocapitalize="characters" spellcheck="false" maxlength="40" />
+            </div>
+          </div>
           <div class="row">
             <label :for="`d-${d.key}`">商品介紹 <small>（可留空，到官網再寫）</small></label>
             <textarea :id="`d-${d.key}`" v-model="d.description" class="input" rows="4" placeholder="產地、口感、保存方式…" />
@@ -213,11 +223,11 @@ async function run() {
           <p v-for="x in checks.get(d.key)" :key="x" class="bad">・{{ x }}</p>
         </article>
         <p v-if="ready.length < drafts.length" class="bad">還有 {{ drafts.length - ready.length }} 個商品沒填好，這次不會匯入。</p>
-        <p class="hint">匯入後是<strong>未上架的草稿</strong>：到官網後台補出貨日期、網址代稱、SEO，再打開上架。</p>
+        <p class="hint">匯入後<strong>直接上架</strong>。出貨日期、SEO 等其他設定請到官網後台補。</p>
       </section>
 
       <section v-if="results.length" class="step done" role="status">
-        <h4>已建立 {{ results.length }} 個官網草稿</h4>
+        <h4>已在官網上架 {{ results.length }} 個商品</h4>
         <p v-for="r in results" :key="r.id">
           ・{{ r.name }}
           <a v-if="!r.id.startsWith('demo-')" :href="ringoEditUrl(r.id)" target="_blank" rel="noopener">到官網編輯 ↗</a>
@@ -357,6 +367,16 @@ async function run() {
 .row small {
   color: var(--muted);
   font-weight: 400;
+}
+.two {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+@media (max-width: 420px) {
+  .two {
+    grid-template-columns: 1fr;
+  }
 }
 .row.inline {
   display: flex;

@@ -86,23 +86,38 @@ async function uploadImage(url, sku) {
   return pub
 }
 
-// 把一組草稿建立成官網商品（未上架）。onStep(文字) 回報進度。回傳官網商品 id
+// 把一組草稿建立成官網商品（直接上架）。onStep(文字) 回報進度。回傳官網商品 id
 export async function importToRingo(draft, onStep = () => {}) {
+  const ownSku = draft.sku.trim()
+  const ownSlug = draft.slug.trim()
   if (demo) {
     onStep('上傳圖片…')
     await wait(400)
+    if (ownSku === 'TAKEN') throw new Error(`SKU「${ownSku}」官網已經有商品在用`)
     return `demo-${Date.now().toString(36)}`
   }
-  const sku = `AUTO-${Date.now().toString(36).toUpperCase()}`
+  // 先檢查 SKU、網址代稱有沒有被用掉，避免圖片傳完才失敗
+  onStep('檢查 SKU…')
+  const sku = ownSku || `AUTO-${Date.now().toString(36).toUpperCase()}`
+  if (ownSku) {
+    const { data } = await ringo().from('products').select('id').eq('sku', ownSku).limit(1)
+    if (data?.length) throw new Error(`SKU「${ownSku}」官網已經有商品在用`)
+  }
+  let slug = ownSlug
+  if (ownSlug) {
+    const { data } = await ringo().from('products').select('id').eq('slug', ownSlug).limit(1)
+    if (data?.length) throw new Error(`網址代稱「${ownSlug}」官網已經有商品在用`)
+  } else {
+    const base = slugify(draft.name)
+    const { data: same } = await ringo().from('products').select('slug').like('slug', `${base}%`)
+    slug = uniqueSlug(base, new Set((same || []).map((r) => r.slug)))
+  }
   const images = []
   for (const [i, it] of draft.items.entries()) {
     onStep(`上傳圖片 ${i + 1} / ${draft.items.length}`)
     images.push(await uploadImage(it.image_url, sku))
   }
   onStep('建立商品…')
-  const base = slugify(draft.name)
-  const { data: same } = await ringo().from('products').select('slug').like('slug', `${base}%`)
-  const slug = uniqueSlug(base, new Set((same || []).map((r) => r.slug)))
   const { data: product, error } = await ringo()
     .from('products')
     .insert({ ...productFields(draft), slug, sku, image_url: images[0], images })
