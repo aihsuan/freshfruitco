@@ -5,6 +5,13 @@ export const SHOPEE = {
   stock: 100,
   channel: '賣家宅配：冷藏', // 只開這個配送方式，其他關閉
   variationName: '規格',
+  // 每個商品描述最後都加上的固定說明（蝦皮描述至少 60 字）
+  footer: [
+    '※ 依據消費者保護法之規定，生鮮水果屬易於腐敗、保存期限較短之商品，原則上不適用七日無條件解除權；如有商品瑕疵或運送損傷，仍可依法提出相關權利主張。',
+    '※ 如因物流運送途中造成碰傷等現象，商品到貨時請先檢查，請保持商品原狀並盡可能拍照錄影備存，我們將在工作日24小時內回覆。',
+    '追蹤 RINGO 林果｜掌握每週最新到貨水果',
+    '#台中水果 #台中水果店 #台中水果禮盒 #台中送禮推薦 #台中水果宅配 #精品水果 #台灣水果',
+  ].join('\n\n'),
 }
 const len = (s) => [...String(s || '')].length
 
@@ -49,7 +56,7 @@ export function rowsOf(group, n, imageOf) {
   const multi = items.length > 1
   const specs = items.map((p) => (p.spec || '').trim()).filter(Boolean)
   const spec = multi ? specs.join('／') : specs[0] || ''
-  const desc = spec ? `${title}\n規格：${spec}` : title
+  const desc = `${spec ? `${title}\n規格：${spec}` : title}\n\n${SHOPEE.footer}`
   const images = items.map(imageOf)
   const extra = Object.fromEntries(images.slice(1, 9).map((u, i) => [`ps_item_image_${i + 1}`, u]))
   return items.map((p) => ({
